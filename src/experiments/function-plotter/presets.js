@@ -74,7 +74,25 @@ export const presets = [
     expr: 'sin(x)/x',
     params: { a: 1, b: 1, c: 0 },
     view: { xmin: -12, xmax: 12, cy: 0 },
-    note: 'x = 0 无定义，但极限为 1 —— 可去间断点。'
+    note: 'x = 0 无定义，但极限为 1 —— 空心圆画在 (0, 1)。'
+  },
+  {
+    id: 'jump',
+    name: '跳跃间断',
+    tag: '极限',
+    expr: 'sign(x-0.5)',
+    params: { a: 1, b: 1, c: 0 },
+    view: { xmin: -3, xmax: 4, cy: 0 },
+    note: '两侧极限为 −1 与 1，各一个空心圆；f(0.5) = 0 是实心圆。'
+  },
+  {
+    id: 'oscillate',
+    name: '高频振荡',
+    tag: '反例',
+    expr: 'sin(1/x)',
+    params: { a: 1, b: 1, c: 0 },
+    view: { xmin: -1, xmax: 1, cy: 0 },
+    note: 'x → 0 时无限次振荡，采样无法给出可靠结论 —— 面板会明确标注“无法判定”。'
   },
   {
     id: 'gauss',

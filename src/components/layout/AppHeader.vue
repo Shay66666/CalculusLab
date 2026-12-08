@@ -7,7 +7,7 @@ import { findExperiment } from '@/data/curriculum'
 import { useUiState } from '@/composables/useUiState'
 
 const route = useRoute()
-const { state, toggleSidebar, toggleFocus } = useUiState()
+const { state, toggleSidebar, toggleFocus, toggleFocusPanel } = useUiState()
 
 const isLab = computed(() => route.name === 'experiment')
 const experiment = computed(() =>
@@ -62,6 +62,18 @@ const title = computed(() =>
     <div class="app-header__actions">
       <span class="chip chip--plain header-phase">阶段一 · 原型</span>
       <div class="header-sep" />
+      <button
+        v-if="state.focusMode && isLab"
+        class="btn btn--sm"
+        :class="{ 'btn--active': state.focusPanel }"
+        type="button"
+        :aria-pressed="state.focusPanel"
+        title="演示模式下打开 / 收起参数面板"
+        @click="toggleFocusPanel"
+      >
+        <Icon name="layers" :size="14" />
+        <span class="header-focus-label">参数面板</span>
+      </button>
       <button class="btn btn--sm" type="button" @click="toggleFocus">
         <Icon :name="state.focusMode ? 'shrink' : 'expand'" :size="14" />
         <span class="header-focus-label">{{ state.focusMode ? '退出演示' : '全屏演示' }}</span>

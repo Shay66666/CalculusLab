@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, watchEffect } from 'vue'
 import { useRoute } from 'vue-router'
 
 import ChapterSidebar from '@/components/layout/ChapterSidebar.vue'
@@ -13,6 +13,11 @@ const experiment = computed(() => findExperiment(route.params.slug))
 const module = computed(() =>
   experiment.value ? getExperimentModule(experiment.value.slug) : null
 )
+
+// 实验页没有 meta.title，刷新后标签页会退回默认标题，这里补上
+watchEffect(() => {
+  if (experiment.value) document.title = `${experiment.value.title} · Calculus Lab`
+})
 </script>
 
 <template>

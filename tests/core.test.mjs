@@ -132,8 +132,8 @@ test('定义域：ln(x) 在 x<=0 处无定义', () => {
 test('定义域：1/x 的区间端点被吸附到 0', () => {
   const curve = buildCurve(ev('1/x'), VIEW)
   assert.equal(curve.domain.length, 2)
-  assert.ok(Math.abs(curve.domain[0][1]) < 1e-6)
-  assert.ok(Math.abs(curve.domain[1][0]) < 1e-6)
+  assert.ok(Math.abs(curve.domain[0].b) < 1e-6)
+  assert.ok(Math.abs(curve.domain[1].a) < 1e-6)
 })
 
 test('定义域：采样点没有正好落在奇点上时也不能并成一段', () => {
@@ -228,8 +228,8 @@ test('分母：sin(x)/x 在 x=0 是 1 阶可去间断点', () => {
 test('分母：sin(x)/x 的定义域在 0 处被切开', () => {
   const { curve } = build('sin(x)/x')
   assert.equal(curve.domain.length, 2, `定义域应为 2 段，实际 ${curve.domain.length}`)
-  assert.ok(Math.abs(curve.domain[0][1]) < 1e-9, '左段右端应收在 0')
-  assert.ok(Math.abs(curve.domain[1][0]) < 1e-9, '右段左端应从 0 开始')
+  assert.ok(Math.abs(curve.domain[0].b) < 1e-9, '左段右端应收在 0')
+  assert.ok(Math.abs(curve.domain[1].a) < 1e-9, '右段左端应从 0 开始')
 })
 
 test('分母：(x^2-1)/(x-1) 在 x=1 是 1 阶可去间断点，极限为 2', () => {
@@ -290,4 +290,274 @@ test('格式化：数值读数', () => {
   assert.equal(formatNumber(NaN), '无定义')
   assert.equal(formatNumber(Infinity), '+∞')
   assert.equal(formatNumber(-Infinity), '-∞')
+})
+
+// ================================================================
+// v0.1.1 数学内核重构的回归测试
+// 覆盖：偶重根、无穷/跳跃/可去间断点、端点零点、缩放稳定性、
+//       振荡提示、定义域边界开闭、浮点下溢
+// ================================================================
+
+/** 编译 + 采样 + 分析，走完整链路 */
+function analyze(expr, view = VIEW) {
+  const r = compileExpression(expr, null)
+  assert.equal(r.ok, true, `表达式应可编译: ${expr} → ${r.message || ''}`)
+  const f = createEvaluator(r.compiled, { a: 1, b: 1, c: 0 })
+  const denominators = (r.denominators ?? []).map((node) =>
+    createEvaluator(node.compile(), { a: 1, b: 1, c: 0 })
+  )
+  const curve = buildCurve(f, { ...view, denominators })
+  const res = analyzeCurve(f, curve.segments, {
+    ...view,
+    dx: curve.dx,
+    discontinuities: curve.discontinuities
+  })
+  return { f, curve, res }
+}
+
+const NARROW = { xmin: -2, xmax: 2, yMin: -3, yMax: 3, count: 1201 }
+
+test('回归：偶重根 (x-0.12345)^2 的零点', () => {
+  const { res } = analyze('(x-0.12345)^2', NARROW)
+  assert.equal(res.roots.length, 1, `应只有 1 个零点，实际 ${res.roots.length}`)
+  assert.ok(Math.abs(res.roots[0].x - 0.12345) < 1e-9, `零点应为 0.12345，实际 ${res.roots[0].x}`)
+  // 偶重根同时也是极小值
+  const min = res.extrema.find((e) => e.kind === 'min')
+  assert.ok(min && Math.abs(min.x - 0.12345) < 1e-6, '应在同一处取极小值')
+})
+
+test('回归：1/(x-0.12345)^2 只报一处无穷间断点', () => {
+  const { curve } = analyze('1/(x-0.12345)^2', NARROW)
+  assert.equal(
+    curve.discontinuities.length,
+    1,
+    `极点只应上报一次，实际 ${curve.discontinuities.length} 次：${curve.discontinuities
+      .map((d) => d.x.toFixed(4))
+      .join(', ')}`
+  )
+  const d = curve.discontinuities[0]
+  assert.equal(d.type, 'infinite')
+  assert.ok(Math.abs(d.x - 0.12345) < 1e-4, `断点应在 0.12345，实际 ${d.x}`)
+})
+
+test('回归：sign(x-0.12345) 是跳跃间断点且不被当成零点', () => {
+  const { curve, res } = analyze('sign(x-0.12345)', NARROW)
+  const d = curve.discontinuities.find((x) => x.type === 'jump')
+  assert.ok(d, '应识别出跳跃间断点')
+  assert.ok(Math.abs(d.x - 0.12345) < 1e-3, `断点应在 0.12345 附近，实际 ${d.x}`)
+  assert.ok(d.left.value < 0 && d.right.value > 0, '左极限应为 -1、右极限应为 +1')
+  assert.equal(res.roots.length, 0, '跳跃间断点不能被报告为零点')
+})
+
+test('回归：sin(x)/x 在 0 处无定义、极限为 1，且原点不算极值', () => {
+  for (const view of [NARROW, { ...VIEW, count: 784 }]) {
+    const { curve, res, f } = analyze('sin(x)/x', view)
+    assert.ok(!Number.isFinite(f(0)), 'f(0) 应无定义')
+
+    const d = curve.discontinuities.find((x) => Math.abs(x.x) < 1e-6)
+    assert.ok(d, '应在 0 处找到间断点')
+    assert.equal(d.type, 'removable')
+    assert.equal(d.defined, false, '函数在该点本身无定义')
+    assert.ok(Math.abs(d.left.value - 1) < 1e-6 && Math.abs(d.right.value - 1) < 1e-6)
+
+    const maxAtZero = res.extrema.some((e) => Math.abs(e.x) < 1e-3)
+    assert.equal(maxAtZero, false, '原点不是极值点（上确界 1 取不到）')
+  }
+})
+
+test('回归：(x^2-1)/(x-1) 在 x=1 是可去间断点', () => {
+  const { curve } = analyze('(x^2-1)/(x-1)', NARROW)
+  const d = curve.discontinuities.find((x) => Math.abs(x.x - 1) < 1e-6)
+  assert.ok(d, '应在 x=1 找到间断点')
+  assert.equal(d.type, 'removable')
+  assert.ok(Math.abs(d.left.value - 2) < 1e-6)
+  assert.ok(Math.abs(d.right.value - 2) < 1e-6)
+})
+
+test('回归：x-2 在视窗 [-2,2] 内识别右端点零点', () => {
+  const { res } = analyze('x-2', NARROW)
+  assert.equal(res.roots.length, 1, `应只有 1 个零点，实际 ${res.roots.length}`)
+  assert.ok(Math.abs(res.roots[0].x - 2) < 1e-9, `零点应在右端点 2，实际 ${res.roots[0].x}`)
+})
+
+test('回归：1/(x-0.12345) 在任何纵轴缩放下都不报虚假零点', () => {
+  const scales = [
+    [-1, 1],
+    [-0.001, 0.001],
+    [-1000, 1000],
+    [-1e6, 1e6]
+  ]
+  for (const [yMin, yMax] of scales) {
+    for (const count of [600, 1201]) {
+      const { res, curve } = analyze('1/(x-0.12345)', {
+        xmin: -2,
+        xmax: 2,
+        yMin,
+        yMax,
+        count
+      })
+      assert.equal(
+        res.roots.length,
+        0,
+        `y∈[${yMin},${yMax}] count=${count} 不应有零点，实际 ${res.roots
+          .map((r) => r.x.toFixed(4))
+          .join(',')}`
+      )
+      const d = curve.discontinuities[0]
+      assert.ok(d && d.type === 'infinite', `y∈[${yMin},${yMax}] 应判为无穷间断点`)
+    }
+  }
+})
+
+test('回归：abs(x) 在 0 处连续且取极小值', () => {
+  for (const count of [65, 300, 1201]) {
+    const { curve, res } = analyze('abs(x)', { ...NARROW, count })
+    assert.equal(curve.discontinuities.length, 0, `count=${count} 不应有间断点`)
+    const min = res.extrema.find((e) => e.kind === 'min')
+    assert.ok(min, `count=${count} 应找到极小值`)
+    assert.ok(Math.abs(min.x) < 1e-6, `count=${count} 极小值应在 0，实际 ${min.x}`)
+    assert.ok(Math.abs(min.y) < 1e-12)
+  }
+})
+
+test('回归：sin(1/x) 的高频振荡被标记为不可靠', () => {
+  const { res, curve } = analyze('sin(1/x)', { xmin: -1, xmax: 1, yMin: -2, yMax: 2, count: 1201 })
+  assert.equal(res.unstable, true, '应标记为数值结果不可靠')
+  assert.ok(
+    curve.uncertainCount > 0,
+    '应至少有一处"无法可靠判断"的间断点'
+  )
+  // 不确定的间断点必须带 low 置信度，不能强行归类成跳跃
+  const lowConfidence = curve.discontinuities.filter((d) => d.confidence === 'low')
+  assert.ok(lowConfidence.length > 0)
+  for (const d of lowConfidence) {
+    assert.ok(
+      d.type === 'unknown' || d.type === 'oscillatory',
+      `低置信度的点不应被强行归类，实际 ${d.type}`
+    )
+  }
+})
+
+test('回归：sqrt(x) 定义域左端为闭、log(x) 为开', () => {
+  const sqrtRes = analyze('sqrt(x)', NARROW)
+  const sd = sqrtRes.curve.domain[0]
+  assert.ok(Math.abs(sd.a) < 1e-6, `sqrt 定义域应从 0 开始，实际 ${sd.a}`)
+  assert.equal(sd.closedA, true, 'sqrt(x) 在 0 处有定义，端点应为闭')
+
+  const logRes = analyze('log(x)', NARROW)
+  const ld = logRes.curve.domain[0]
+  assert.ok(Math.abs(ld.a) < 1e-6, `log 定义域应从 0 开始，实际 ${ld.a}`)
+  assert.equal(ld.closedA, false, 'log(x) 在 0 处无定义，端点应为开')
+})
+
+test('回归：exp 下溢不产生成片虚假零点', () => {
+  for (const count of [600, 1201]) {
+    const { res } = analyze('exp(-100000000*(x-0.12345)^2)', { ...NARROW, count })
+    // 函数恒正，任何"零点"都是浮点下溢造成的假象
+    assert.equal(
+      res.roots.length,
+      0,
+      `count=${count} 不应有零点（函数恒正），实际 ${res.roots
+        .map((r) => r.x.toFixed(5))
+        .join(',')}`
+    )
+  }
+
+  // 峰宽约 1e-4，count=1201 时 dx≈3.3e-3 仍能扫到峰值附近；
+  // 采样更稀时这个尖峰本来就分辨不出来，这是有限采样的固有限制。
+  const { res } = analyze('exp(-100000000*(x-0.12345)^2)', NARROW)
+  const max = res.extrema.find((e) => e.kind === 'max')
+  assert.ok(max, '应能找到极大值')
+  assert.ok(Math.abs(max.x - 0.12345) < 1e-3, `极大值应在 0.12345 附近，实际 ${max.x}`)
+})
+
+test('回归：间断点会真正切开折线（不只是改定义域）', () => {
+  // sin(x)/x 在偶数采样下 x=0 不会被采到，靠分母求根补上
+  for (const count of [784, 1201]) {
+    const { curve } = analyze('sin(x)/x', { ...NARROW, count })
+    assert.equal(curve.segments.length, 2, `count=${count} 曲线应被切成两段`)
+    const left = curve.segments[0]
+    const right = curve.segments[1]
+    assert.ok(Math.abs(left.xs[left.xs.length - 1]) < 1e-9, '左段应延伸到 0')
+    assert.ok(Math.abs(right.xs[0]) < 1e-9, '右段应从 0 开始')
+  }
+})
+
+test('回归：不同采样数与视窗下结论一致', () => {
+  const cases = [
+    { expr: '(x-0.12345)^2', expectRoots: 1 },
+    { expr: 'abs(x)', expectRoots: 1 },
+    { expr: '1/(x-0.12345)^2', expectRoots: 0 }
+  ]
+  for (const { expr, expectRoots } of cases) {
+    for (const count of [301, 600, 1201, 1600]) {
+      for (const half of [1, 2, 5]) {
+        const { res } = analyze(expr, {
+          xmin: -half,
+          xmax: half,
+          yMin: -3,
+          yMax: 3,
+          count
+        })
+        assert.equal(
+          res.roots.length,
+          expectRoots,
+          `${expr} count=${count} 视窗±${half} 零点数应为 ${expectRoots}，实际 ${res.roots.length}`
+        )
+      }
+    }
+  }
+})
+
+// ---------------------------------------------------------------- v0.1.1 追加
+
+test('回归：无穷间断点处定义域端点必须为开', () => {
+  // tan 的极点靠采样定位，求出的 x 只精确到浮点分辨率。
+  // 若直接拿这个"几乎等于 π/2"的数去求值，会得到有限值而被误判成闭端点。
+  const { curve } = analyze('tan(x)', { xmin: -7, xmax: 7, yMin: -4, yMax: 4, count: 1201 })
+  const poles = curve.discontinuities.filter((d) => d.type === 'infinite')
+  assert.ok(poles.length >= 3, `tan(x) 应识别出多条渐近线，实际 ${poles.length}`)
+
+  for (const d of poles) {
+    assert.equal(d.defined, false, `x≈${d.x} 处 tan 无定义`)
+    for (const iv of curve.domain) {
+      if (Math.abs(iv.b - d.x) < 1e-6) {
+        assert.equal(iv.closedB, false, `x≈${d.x} 应是右开端点`)
+      }
+      if (Math.abs(iv.a - d.x) < 1e-6) {
+        assert.equal(iv.closedA, false, `x≈${d.x} 应是左开端点`)
+      }
+    }
+  }
+})
+
+test('回归：高频振荡不会把定义域切碎', () => {
+  // 折线为了不画出假竖线会在陡峭处断开，但函数在那里是有定义的。
+  // 定义域必须按"是否取得到值"来算，而不是按折线分段端点来算。
+  for (const count of [600, 805, 900, 1201, 1600]) {
+    const { curve } = analyze('sin(1/x)', {
+      xmin: -1,
+      xmax: 1,
+      yMin: -0.55,
+      yMax: 0.55,
+      count
+    })
+    assert.ok(
+      curve.domain.length <= 2,
+      `count=${count} 定义域不应被切成 ${curve.domain.length} 段`
+    )
+    // 0 不在定义域内：两侧都必须开
+    for (const iv of curve.domain) {
+      if (Math.abs(iv.b) < 1e-6) assert.equal(iv.closedB, false, `count=${count} 0 处应为开`)
+      if (Math.abs(iv.a) < 1e-6) assert.equal(iv.closedA, false, `count=${count} 0 处应为开`)
+    }
+  }
+})
+
+test('回归：低频振荡函数的定义域不受影响', () => {
+  for (const expr of ['sin(x)', 'sin(10x)', 'cos(3x)+1']) {
+    const { curve } = analyze(expr, { xmin: -6, xmax: 6, yMin: -3, yMax: 3, count: 900 })
+    assert.equal(curve.domain.length, 1, `${expr} 定义域应是整段`)
+    assert.equal(curve.discontinuities.length, 0, `${expr} 不应有间断点`)
+  }
 })

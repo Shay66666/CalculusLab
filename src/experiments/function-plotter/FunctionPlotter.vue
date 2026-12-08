@@ -1,10 +1,11 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import Icon from '@/components/ui/Icon.vue'
 import QuestionList from '@/components/ui/QuestionList.vue'
 import TheoryBlocks from '@/components/ui/TheoryBlocks.vue'
 import TheoryPanel from '@/components/layout/TheoryPanel.vue'
+import { useUiState } from '@/composables/useUiState'
 import { formatNumber } from '@/core/latex'
 
 import InspectorPanel from './InspectorPanel.vue'
@@ -13,16 +14,19 @@ import { theory } from './theory'
 import { SPEED_OPTIONS, useFunctionPlotter } from './useFunctionPlotter'
 
 const api = useFunctionPlotter()
+const { state } = useUiState()
 
 const {
   curves,
   cursor,
   view,
   grid,
+  showAsymptotes,
   animation,
   perf,
   selected,
   toggleGrid,
+  toggleAsymptotes,
   zoom,
   resetView,
   togglePlay,
@@ -80,6 +84,7 @@ let observer = null
 
 onMounted(() => {
   api.mount(canvasEl.value)
+  api.setReadable(state.focusMode)
   window.addEventListener('keydown', onKeydown)
 
   // 观察画布的父容器：JSXGraph 会把画板自身的宽高写死，观察它没有意义
@@ -91,6 +96,12 @@ onMounted(() => {
     window.addEventListener('resize', resize)
   }
 })
+
+// 进入 / 退出演示模式时同步放大坐标轴刻度
+watch(
+  () => state.focusMode,
+  (on) => api.setReadable(on)
+)
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
@@ -120,6 +131,16 @@ onBeforeUnmount(() => {
           @click="toggleGrid()"
         >
           <Icon name="grid" :size="14" />
+        </button>
+        <button
+          class="btn btn--icon btn--sm btn--ghost"
+          :class="{ 'btn--active': showAsymptotes }"
+          type="button"
+          :aria-pressed="showAsymptotes"
+          title="显示 / 隐藏垂直渐近线"
+          @click="toggleAsymptotes()"
+        >
+          <Icon name="asymptote" :size="14" />
         </button>
         <button
           class="btn btn--icon btn--sm btn--ghost"
@@ -198,7 +219,7 @@ onBeforeUnmount(() => {
     </TheoryPanel>
   </main>
 
-  <InspectorPanel :api="api" />
+  <InspectorPanel :api="api" :class="{ 'is-open': state.focusPanel }" />
 </template>
 
 <style scoped>

@@ -21,11 +21,14 @@ const {
   cursor,
   view,
   grid,
+  showAsymptotes,
   perf,
   animation,
   zoom,
   resetView,
+  resetAll,
   toggleGrid,
+  toggleAsymptotes,
   addCurve,
   removeCurve,
   toggleVisible,
@@ -71,11 +74,6 @@ function fmtCoord(v, digits = 2) {
   return fmt(v, digits)
 }
 
-/** 端点是否恰好是间断点，用来决定开闭区间 */
-function isBreakpoint(curve, x) {
-  return curve.discontinuities.some((d) => Math.abs(d.x - x) < Math.max(1e-6, 1e-6 * Math.abs(x)))
-}
-
 function fmtBound(curve, x) {
   const span = Math.abs(view.xmax - view.xmin) || 1
   if (Math.abs(x) < span * 2e-3) return '0'
@@ -87,12 +85,25 @@ const domainText = computed(() => {
   if (!curve || curve.status !== 'ok') return '—'
   if (!curve.domain.length) return '视窗内无定义'
   return curve.domain
-    .map(([a, b]) => {
-      const left = isBreakpoint(curve, a) ? '(' : '['
-      const right = isBreakpoint(curve, b) ? ')' : ']'
-      return `${left}${fmtBound(curve, a)}, ${fmtBound(curve, b)}${right}`
+    .map((iv) => {
+      // 开闭由数学内核判定：端点取到有限值且内侧极限有限 ⇒ 闭
+      const left = iv.closedA ? '[' : '('
+      const right = iv.closedB ? ']' : ')'
+      return `${left}${fmtBound(curve, iv.a)}, ${fmtBound(curve, iv.b)}${right}`
     })
     .join(' ∪ ')
+})
+
+/** 置信度低的间断点单独提示，避免把采样伪影当成数学结论 */
+const hardDiscontinuities = computed(
+  () => (selected.value?.discontinuities ?? []).filter((d) => !d.soft)
+)
+
+const uncertainCount = computed(() => selected.value?.uncertainCount ?? 0)
+
+const uncertainNote = computed(() => {
+  if (!uncertainCount.value) return ''
+  return `另有 ${uncertainCount.value} 处性质无法可靠判定（可能为采样伪影或高频振荡），未计入断点与定义域切分。`
 })
 
 const zerosText = computed(() => {
@@ -337,27 +348,32 @@ function onExprInput(curve, event) {
         </div>
       </dl>
 
-      <div v-if="selected?.discontinuities?.length" class="disc">
+      <div v-if="hardDiscontinuities.length" class="disc">
         <div class="disc__head">
           <span>间断点</span>
-          <span class="chip chip--warn">{{ selected.discontinuities.length }} 个</span>
+          <span class="chip chip--warn">{{ hardDiscontinuities.length }} 个</span>
         </div>
         <ul class="disc__list">
-          <li v-for="(d, i) in selected.discontinuities.slice(0, 4)" :key="i" class="disc__item">
-            <span class="mono disc__x">x = {{ fmt(d.x, 3) }}</span>
+          <li v-for="(d, i) in hardDiscontinuities.slice(0, 4)" :key="i" class="disc__item">
+            <span class="mono disc__x">x ≈ {{ fmt(d.x, 3) }}</span>
             <span class="disc__type">{{ d.label }}</span>
             <span class="mono disc__lim">
               lim⁻ = {{ limitText(d.left) }} · lim⁺ = {{ limitText(d.right) }}
             </span>
           </li>
         </ul>
-        <p v-if="selected.discontinuities.length > 4" class="disc__more">
-          另有 {{ selected.discontinuities.length - 4 }} 个间断点未显示
+        <p v-if="hardDiscontinuities.length > 4" class="disc__more">
+          另有 {{ hardDiscontinuities.length - 4 }} 个间断点未显示
         </p>
       </div>
       <p v-else-if="selected?.status === 'ok'" class="disc__none">
         <Icon name="check" :size="12" />
-        视窗内未检测到间断点
+        {{ uncertainCount ? '未检测到可确认的间断点' : '视窗内未检测到间断点' }}
+      </p>
+
+      <p v-if="uncertainNote" class="disc__uncertain">
+        <Icon name="alert" :size="11" />
+        {{ uncertainNote }}
       </p>
 
       <p class="perf">
@@ -365,7 +381,9 @@ function onExprInput(curve, event) {
         <span class="perf__sep">·</span>
         生长 {{ Math.round(animation.progress * 100) }}%
       </p>
-      <p class="scope-note">定义域、零点、极值与间断点均为当前视窗内的数值结果。</p>
+      <p class="scope-note">
+        定义域、零点、极值与间断点均由有限采样数值估计得到，可能存在误差；高频振荡或极窄的特征无法保证被识别。
+      </p>
     </CollapseSection>
 
     <!-- ---------------- 视图 ---------------- -->
@@ -381,18 +399,37 @@ function onExprInput(curve, event) {
           <Icon name="restart" :size="13" /> 重置
         </button>
       </div>
-      <button
-        class="btn btn--sm toggle-grid"
-        :class="{ 'btn--active': grid }"
-        type="button"
-        @click="toggleGrid()"
-      >
-        <Icon name="grid" :size="13" />
-        {{ grid ? '隐藏网格' : '显示网格' }}
-      </button>
+      <div class="view-row view-row--stack">
+        <button
+          class="btn btn--sm"
+          :class="{ 'btn--active': grid }"
+          type="button"
+          @click="toggleGrid()"
+        >
+          <Icon name="grid" :size="13" />
+          {{ grid ? '隐藏网格' : '显示网格' }}
+        </button>
+        <button
+          class="btn btn--sm"
+          :class="{ 'btn--active': showAsymptotes }"
+          type="button"
+          :aria-pressed="showAsymptotes"
+          @click="toggleAsymptotes()"
+        >
+          <Icon name="asymptote" :size="13" />
+          {{ showAsymptotes ? '隐藏渐近线' : '显示渐近线' }}
+        </button>
+      </div>
       <p class="view-hint">
         当前视窗 <span class="mono">{{ viewLabel }}</span
         >，拖动可平移，滚轮可缩放。
+      </p>
+      <button class="btn btn--sm reset-all" type="button" @click="resetAll()">
+        <Icon name="restart" :size="13" />
+        恢复默认设置
+      </button>
+      <p class="view-hint view-hint--dim">
+        参数、视窗与函数列表会自动保存在本机浏览器中，刷新后仍会保留；点击上方按钮可一键清空。
       </p>
     </CollapseSection>
   </aside>
@@ -789,6 +826,25 @@ function onExprInput(curve, event) {
   color: var(--ok);
 }
 
+.disc__uncertain {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  font-size: 10px;
+  line-height: 1.55;
+  color: #7a4a10;
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-line);
+}
+
+.disc__uncertain svg {
+  flex: none;
+  margin-top: 2px;
+}
+
 .perf {
   margin-top: 10px;
   padding-top: 8px;
@@ -816,9 +872,13 @@ function onExprInput(curve, event) {
   gap: 5px;
 }
 
-.toggle-grid {
+.view-row--stack {
   margin-top: 6px;
-  width: 100%;
+}
+
+.view-row--stack .btn {
+  flex: 1;
+  justify-content: center;
 }
 
 .view-hint {
@@ -826,5 +886,16 @@ function onExprInput(curve, event) {
   font-size: 10.5px;
   line-height: 1.6;
   color: var(--ink-400);
+}
+
+.view-hint--dim {
+  color: var(--ink-300);
+  font-size: 10px;
+}
+
+.reset-all {
+  margin-top: 8px;
+  width: 100%;
+  justify-content: center;
 }
 </style>

@@ -158,9 +158,32 @@ export function applyScale(board, view) {
   board.update()
 }
 
+/**
+ * 投影 / 演示模式：放大坐标轴刻度数字与轴名。
+ *
+ * JSXGraph 的刻度字号写在轴对象上，纯 CSS 改不到，
+ * 所以全屏演示时必须从这一层同步放大，否则后排看不清刻度。
+ */
+export function setReadableMode(board, on) {
+  const tickSize = on ? 15 : 10.5
+  const tickColor = on ? '#5f7086' : '#7a8798'
+  const nameSize = on ? 17 : 13
+  try {
+    for (const key of ['x', 'y']) {
+      const axis = board.defaultAxes?.[key]
+      if (!axis) continue
+      axis.defaultTicks?.setAttribute({ label: { fontSize: tickSize, color: tickColor } })
+      axis.setAttribute({ label: { fontSize: nameSize } })
+    }
+    board.grids?.forEach((g) => g.setAttribute({ strokeWidth: on ? 1.05 : 0.85 }))
+  } catch {
+    /* 没有默认坐标轴的画板忽略即可 */
+  }
+  board.update()
+}
+
 /** 设置视窗 */
-export function setView(board, view, animate = false) {
-  board.setBoundingBox(
+export function setView(board, view, animate = false) {  board.setBoundingBox(
     [view.xmin, view.ymax, view.xmax, view.ymin],
     animate
   )

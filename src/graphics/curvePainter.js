@@ -45,6 +45,15 @@ export class CurvePainter {
     this.showTip = false
     this.tip = null
     this._destroyed = false
+    /** 间断点标记：{x, y, filled} */
+    this.markers = []
+    this.markerObjs = []
+    /** 垂直渐近线位置 */
+    this.asymptotes = []
+    this.asymptoteObjs = []
+    /** 空心圆的填充色（用背景色"挖洞"） */
+    this.holeColor = style.holeColor || '#ffffff'
+    this.showAsymptotes = true
   }
 
   /** 更新样式（颜色/线宽/虚线） */
@@ -98,7 +107,40 @@ export class CurvePainter {
     this.visible = !!v
     for (const c of this.curves) c.setAttribute({ visible: this.visible })
     if (this.tip) this.tip.setAttribute({ visible: this.visible && this.showTip })
+    this._syncMarkers()
+    this._syncAsymptotes()
     this.board.update()
+  }
+
+  /**
+   * 设置间断点标记。
+   * @param {Array<{x:number,y:number,filled:boolean}>} list
+   *   filled=true 表示函数在该点取到值（实心圆）；
+   *   filled=false 表示该点被挖掉（空心圆）。
+   * @param {boolean} [redraw]
+   */
+  setMarkers(list, redraw = true) {
+    if (this._destroyed) return
+    this.markers = list || []
+    this._syncMarkers()
+    if (redraw) this.board.update()
+  }
+
+  /** 设置垂直渐近线的位置列表 */
+  setAsymptotes(list, redraw = true) {
+    if (this._destroyed) return
+    this.asymptotes = list || []
+    this._syncAsymptotes()
+    if (redraw) this.board.update()
+  }
+
+  /** 是否显示渐近线 */
+  setAsymptoteVisible(v, redraw = true) {
+    const next = !!v
+    if (next === this.showAsymptotes) return
+    this.showAsymptotes = next
+    this._syncAsymptotes()
+    if (redraw) this.board.update()
   }
 
   /** 是否显示“笔尖”光标 */
@@ -206,6 +248,91 @@ export class CurvePainter {
     this.tip.setPosition(JXG.COORDS_BY_USER, [cutX, y])
   }
 
+  /** 该 x 是否已经被"画到"了（配合生长动画） */
+  _revealed(x) {
+    return this.progress >= 1 || x <= this.cutX
+  }
+
+  /**
+   * 同步间断点标记。用对象池复用 JSXGraph 元素，
+   * 避免每次缩放 / 拖参数都创建销毁一遍。
+   */
+  _syncMarkers() {
+    if (this._destroyed) return
+
+    while (this.markerObjs.length < this.markers.length) {
+      const point = this.board.create('point', [0, 0], {
+        size: 3.6,
+        fixed: true,
+        highlight: false,
+        withLabel: false,
+        layer: 10,
+        visible: false,
+        name: `marker-${this.markerObjs.length}`
+      })
+      this.markerObjs.push(point)
+    }
+
+    for (let i = 0; i < this.markerObjs.length; i++) {
+      const point = this.markerObjs[i]
+      const m = this.markers[i]
+      if (!m) {
+        point.setAttribute({ visible: false })
+        continue
+      }
+      point.setPosition(JXG.COORDS_BY_USER, [m.x, m.y])
+      point.setAttribute({
+        visible: this.visible && this._revealed(m.x),
+        fillColor: m.filled ? this.style.color : this.holeColor,
+        strokeColor: this.style.color,
+        strokeWidth: 1.8,
+        size: m.filled ? 3.2 : 3.8
+      })
+    }
+  }
+
+  /** 同步垂直渐近线（虚线，贯穿当前视窗） */
+  _syncAsymptotes() {
+    if (this._destroyed) return
+
+    while (this.asymptoteObjs.length < this.asymptotes.length) {
+      const seg = this.board.create(
+        'segment',
+        [
+          [0, 0],
+          [0, 0]
+        ],
+        {
+          strokeColor: '#9aa4b2',
+          strokeWidth: 1.2,
+          dash: 2,
+          layer: 6,
+          fixed: true,
+          highlight: false,
+          withLabel: false,
+          visible: false,
+          name: `asymptote-${this.asymptoteObjs.length}`
+        }
+      )
+      this.asymptoteObjs.push(seg)
+    }
+
+    const { ymin, ymax } = this.view
+    for (let i = 0; i < this.asymptoteObjs.length; i++) {
+      const seg = this.asymptoteObjs[i]
+      const a = this.asymptotes[i]
+      if (!a) {
+        seg.setAttribute({ visible: false })
+        continue
+      }
+      seg.point1.setPosition(JXG.COORDS_BY_USER, [a.x, ymin])
+      seg.point2.setPosition(JXG.COORDS_BY_USER, [a.x, ymax])
+      seg.setAttribute({
+        visible: this.visible && this.showAsymptotes && this._revealed(a.x)
+      })
+    }
+  }
+
   /** 在当前数据中插值取 y，取不到返回 null */
   _interpolateAt(x) {
     for (const seg of this.segments) {
@@ -231,6 +358,9 @@ export class CurvePainter {
     if (this._destroyed) return
     for (const c of this.curves) c.needsUpdate = true
     this._updateTip()
+    // 标记与渐近线也要跟着生长进度走
+    this._syncMarkers()
+    this._syncAsymptotes()
     if (redraw) this.board.update()
   }
 
@@ -248,6 +378,22 @@ export class CurvePainter {
   destroy() {
     this._destroyed = true
     this._disposeCurves()
+    for (const p of this.markerObjs) {
+      try {
+        this.board.removeObject(p)
+      } catch {
+        /* ignore */
+      }
+    }
+    this.markerObjs = []
+    for (const s of this.asymptoteObjs) {
+      try {
+        this.board.removeObject(s)
+      } catch {
+        /* ignore */
+      }
+    }
+    this.asymptoteObjs = []
     if (this.tip) {
       try {
         this.board.removeObject(this.tip)
