@@ -162,10 +162,10 @@ export const chapters = [
       {
         slug: 'riemann',
         title: '黎曼和与定积分定义',
-        status: 'planned',
-        phase: '第四阶段',
-        summary: '调节分割数与取点方式，观察和式如何收敛到面积。',
-        focus: ['黎曼和', '可积性']
+        status: 'ready',
+        phase: 'v0.2.0',
+        summary: '调节分割数与取点方式，观察和式如何收敛到面积；分辨有向积分与几何面积。',
+        focus: ['黎曼和', '可积性', '正负面积', '误差阶']
       },
       {
         slug: 'solid-of-revolution',

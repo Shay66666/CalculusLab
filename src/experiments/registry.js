@@ -12,6 +12,11 @@ const experimentModules = {
     loader: () => import('./function-plotter/FunctionPlotter.vue'),
     delay: 120,
     timeout: 20000
+  }),
+  riemann: defineAsyncComponent({
+    loader: () => import('./riemann/RiemannSum.vue'),
+    delay: 120,
+    timeout: 20000
   })
 }
 
