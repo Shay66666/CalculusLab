@@ -1,0 +1,24 @@
+import { defineAsyncComponent } from 'vue'
+
+/**
+ * 实验模块注册表
+ * ------------------------------------------------------------
+ * 只有真正实现了的实验才在这里登记；
+ * 规划中的实验由 curriculum.js 的 status 标记，不在此处出现，
+ * 从而保证「不会出现点了却什么都没有」的假功能。
+ */
+const experimentModules = {
+  'function-plotter': defineAsyncComponent({
+    loader: () => import('./function-plotter/FunctionPlotter.vue'),
+    delay: 120,
+    timeout: 20000
+  })
+}
+
+export function getExperimentModule(slug) {
+  return experimentModules[slug] ?? null
+}
+
+export function hasExperiment(slug) {
+  return Object.prototype.hasOwnProperty.call(experimentModules, slug)
+}

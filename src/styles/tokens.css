@@ -1,0 +1,79 @@
+/* ============================================================
+   Calculus Lab · 设计令牌
+   风格：现代高校数学实验室 —— 纸感浅底 + 墨色文字 + 单一主色
+   ============================================================ */
+
+:root {
+  color-scheme: light;
+
+  /* ---- 字体 ---- */
+  --font-sans: "Inter", "HarmonyOS Sans SC", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  --font-serif: "Source Serif 4", "Songti SC", "Noto Serif CJK SC", "STSong", Georgia,
+    "Times New Roman", serif;
+  --font-mono: "JetBrains Mono", "SFMono-Regular", "Cascadia Mono", "Consolas",
+    "Liberation Mono", monospace;
+
+  /* ---- 墨色（文字层级） ---- */
+  --ink-900: #0c1420;
+  --ink-800: #17222f;
+  --ink-700: #2a3746;
+  --ink-600: #46586d;
+  --ink-500: #67788d;
+  --ink-400: #8b9aac;
+  --ink-300: #b3bfcd;
+
+  /* ---- 底色 / 分隔 ---- */
+  --paper: #ffffff;
+  --paper-2: #fbfcfe;
+  --paper-3: #f6f8fb;
+  --shell: #eaeef5;
+  --shell-deep: #e2e8f1;
+  --line: #e3e8f0;
+  --line-soft: #eef1f7;
+  --line-strong: #cfd8e5;
+
+  /* ---- 主色 ---- */
+  --accent: #2f5fe0;
+  --accent-ink: #1b3eb0;
+  --accent-soft: #e9eeff;
+  --accent-soft-2: #f4f6ff;
+  --accent-line: #c5d2fb;
+
+  /* ---- 语义色 ---- */
+  --ok: #0b7a5a;
+  --ok-soft: #e6f6f0;
+  --warn: #a4580b;
+  --warn-soft: #fdf3e3;
+  --warn-line: #f0dcbc;
+  --danger: #c02f42;
+  --danger-soft: #fdecee;
+
+  /* ---- 曲线配色（色相分离、投影与大屏均可辨） ---- */
+  --curve-1: #2f5fe0;
+  --curve-2: #e8590c;
+  --curve-3: #0b8a6a;
+  --curve-4: #9c36b5;
+  --curve-5: #c2255c;
+  --curve-6: #b8860b;
+
+  /* ---- 圆角 ---- */
+  --r-xs: 5px;
+  --r-sm: 7px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-full: 999px;
+
+  /* ---- 阴影 ---- */
+  --sh-1: 0 1px 2px rgba(16, 30, 54, 0.05);
+  --sh-2: 0 2px 8px -2px rgba(16, 30, 54, 0.1), 0 1px 2px rgba(16, 30, 54, 0.04);
+  --sh-3: 0 14px 40px -16px rgba(16, 30, 54, 0.28), 0 2px 8px -4px rgba(16, 30, 54, 0.12);
+
+  /* ---- 布局尺寸 ---- */
+  --h-header: 58px;
+  --w-sidebar: 268px;
+  --w-panel: 344px;
+  --h-theory: 268px;
+
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+}

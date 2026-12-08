@@ -1,0 +1,291 @@
+/**
+ * ============================================================
+ * 课程数据：章节 → 实验目录
+ * ------------------------------------------------------------
+ * status:
+ *   'ready'   已实现，可进入实验
+ *   'planned' 规划中，仅保留入口，不提供任何伪造功能
+ * ============================================================
+ */
+
+export const chapters = [
+  {
+    id: 'ch-01',
+    index: '01',
+    title: '函数与极限',
+    subtitle: '先看懂图形，再谈极限',
+    experiments: [
+      {
+        slug: 'function-plotter',
+        title: '动态函数绘制',
+        status: 'ready',
+        phase: '第一阶段',
+        summary: '自定义表达式、参数滑块、多曲线对比、从左向右生长绘制。',
+        focus: ['定义域', '间断点', '参数对图形的影响']
+      },
+      {
+        slug: 'sequence-limit',
+        title: '数列极限的 ε-N 演示',
+        status: 'planned',
+        phase: '第二阶段',
+        summary: '给定 ε，自动求出对应的 N，并在数轴上动态标出。',
+        focus: ['ε-N 定义', '收敛速度']
+      },
+      {
+        slug: 'one-sided-limit',
+        title: '左右极限与极限存在性',
+        status: 'planned',
+        phase: '第二阶段',
+        summary: '左右两侧分别逼近，实时显示单侧极限是否一致。',
+        focus: ['单侧极限', '极限存在定理']
+      },
+      {
+        slug: 'infinitesimal',
+        title: '无穷小的阶与等价替换',
+        status: 'planned',
+        phase: '第二阶段',
+        summary: '把两个无穷小作比值，直观看到谁更快趋于零。',
+        focus: ['高阶无穷小', '等价无穷小']
+      },
+      {
+        slug: 'continuity',
+        title: '连续性与间断点分类',
+        status: 'planned',
+        phase: '第二阶段',
+        summary: '拖动间断点，实时判定可去、跳跃、无穷、振荡四类。',
+        focus: ['连续定义', '间断点四分类']
+      }
+    ]
+  },
+  {
+    id: 'ch-02',
+    index: '02',
+    title: '导数与微分',
+    subtitle: '切线是局部最好的线性逼近',
+    experiments: [
+      {
+        slug: 'derivative-definition',
+        title: '切线斜率与导数定义',
+        status: 'planned',
+        phase: '第二阶段',
+        summary: '让 Δx 趋于 0，观察割线如何收敛到切线。',
+        focus: ['导数定义', '差商']
+      },
+      {
+        slug: 'derivative-graph',
+        title: '原函数与导函数联动',
+        status: 'planned',
+        phase: '第二阶段',
+        summary: '上下双图联动，原函数的单调性与导函数的符号一一对应。',
+        focus: ['f 与 f′ 的关系', '可导与连续']
+      },
+      {
+        slug: 'taylor',
+        title: '高阶逼近与泰勒多项式',
+        status: 'planned',
+        phase: '第三阶段',
+        summary: '逐阶添加项，观察多项式如何在一点附近贴合曲线。',
+        focus: ['泰勒展开', '余项']
+      }
+    ]
+  },
+  {
+    id: 'ch-03',
+    index: '03',
+    title: '微分中值定理与导数应用',
+    subtitle: '从“存在性”到“形态分析”',
+    experiments: [
+      {
+        slug: 'mvt',
+        title: '罗尔定理与拉格朗日中值定理',
+        status: 'planned',
+        phase: '第三阶段',
+        summary: '自动寻找满足定理结论的 ξ，并验证条件是否必要。',
+        focus: ['中值定理', '定理条件']
+      },
+      {
+        slug: 'monotonicity',
+        title: '单调性与极值判别',
+        status: 'planned',
+        phase: '第三阶段',
+        summary: '导数符号区间着色，极值点自动标注。',
+        focus: ['单调区间', '第一充分条件']
+      },
+      {
+        slug: 'concavity',
+        title: '凹凸性与拐点',
+        status: 'planned',
+        phase: '第三阶段',
+        summary: '二阶导数符号与曲线弯曲方向同步呈现。',
+        focus: ['凹凸性', '拐点']
+      },
+      {
+        slug: 'lhopital',
+        title: '洛必达法则的可视化验证',
+        status: 'planned',
+        phase: '第三阶段',
+        summary: '对 0/0 与 ∞/∞ 型，比较两个函数趋于零的速度。',
+        focus: ['未定式', '洛必达法则']
+      }
+    ]
+  },
+  {
+    id: 'ch-04',
+    index: '04',
+    title: '不定积分',
+    subtitle: '求导的逆运算',
+    experiments: [
+      {
+        slug: 'antiderivative',
+        title: '原函数族与积分曲线',
+        status: 'planned',
+        phase: '第三阶段',
+        summary: '拖动常数 C，整族积分曲线上下平移。',
+        focus: ['原函数族', '积分常数']
+      },
+      {
+        slug: 'substitution',
+        title: '换元积分的几何直观',
+        status: 'planned',
+        phase: '第三阶段',
+        summary: '把 dx 的伸缩变化映射到面积的变化上。',
+        focus: ['第一换元法', '微分形式不变性']
+      }
+    ]
+  },
+  {
+    id: 'ch-05',
+    index: '05',
+    title: '定积分及其应用',
+    subtitle: '分割、近似、求和、取极限',
+    experiments: [
+      {
+        slug: 'riemann',
+        title: '黎曼和与定积分定义',
+        status: 'planned',
+        phase: '第四阶段',
+        summary: '调节分割数与取点方式，观察和式如何收敛到面积。',
+        focus: ['黎曼和', '可积性']
+      },
+      {
+        slug: 'solid-of-revolution',
+        title: '旋转体体积',
+        status: 'planned',
+        phase: '第四阶段',
+        summary: '把平面区域绕轴旋转成三维体，体积同步计算。',
+        focus: ['微元法', '体积公式']
+      },
+      {
+        slug: 'arc-length',
+        title: '弧长与旋转曲面面积',
+        status: 'planned',
+        phase: '第四阶段',
+        summary: '用折线逼近曲线，观察折线长度收敛到弧长。',
+        focus: ['弧微分', '曲面面积']
+      }
+    ]
+  },
+  {
+    id: 'ch-06',
+    index: '06',
+    title: '多元函数微积分',
+    subtitle: '把一元世界抬升一个维度',
+    experiments: [
+      {
+        slug: 'surface-contour',
+        title: '二元函数曲面与等高线',
+        status: 'planned',
+        phase: '第四阶段',
+        summary: '三维曲面与等高线图联动，支持旋转与剖面。',
+        focus: ['二元函数', '等高线']
+      },
+      {
+        slug: 'partial-derivative',
+        title: '偏导数与切平面',
+        status: 'planned',
+        phase: '第四阶段',
+        summary: '沿两个坐标方向的切线共同张成切平面。',
+        focus: ['偏导数', '全微分']
+      },
+      {
+        slug: 'double-integral',
+        title: '二重积分的分割求和',
+        status: 'planned',
+        phase: '第四阶段',
+        summary: '网格细分时，小柱体体积和逼近曲顶柱体体积。',
+        focus: ['二重积分', '累次积分']
+      }
+    ]
+  },
+  {
+    id: 'ch-07',
+    index: '07',
+    title: '无穷级数',
+    subtitle: '用无限项去逼近',
+    experiments: [
+      {
+        slug: 'power-series',
+        title: '幂级数与收敛半径',
+        status: 'planned',
+        phase: '第五阶段',
+        summary: '部分和曲线在收敛区间内逐步贴合目标函数。',
+        focus: ['收敛半径', '部分和']
+      },
+      {
+        slug: 'fourier',
+        title: '傅里叶级数逼近方波',
+        status: 'planned',
+        phase: '第五阶段',
+        summary: '叠加谐波，观察吉布斯现象与逼近效果。',
+        focus: ['傅里叶级数', '吉布斯现象']
+      }
+    ]
+  },
+  {
+    id: 'ch-08',
+    index: '08',
+    title: '微分方程',
+    subtitle: '从变化率反推运动',
+    experiments: [
+      {
+        slug: 'direction-field',
+        title: '一阶微分方程的向量场',
+        status: 'planned',
+        phase: '第五阶段',
+        summary: '在平面上铺开斜率场，拖动初值观察解曲线走向。',
+        focus: ['斜率场', '初值问题']
+      },
+      {
+        slug: 'euler-method',
+        title: '欧拉法与数值解精度',
+        status: 'planned',
+        phase: '第五阶段',
+        summary: '调整步长，对比数值解与解析解的误差。',
+        focus: ['数值解法', '截断误差']
+      }
+    ]
+  }
+]
+
+/** 扁平化的实验索引 */
+export const experimentIndex = chapters.flatMap((chapter) =>
+  chapter.experiments.map((exp, i) => ({
+    ...exp,
+    chapterId: chapter.id,
+    chapterIndex: chapter.index,
+    chapterTitle: chapter.title,
+    order: i + 1
+  }))
+)
+
+/** 按 slug 查找 */
+export function findExperiment(slug) {
+  return experimentIndex.find((e) => e.slug === slug) ?? null
+}
+
+/** 统计信息 */
+export const stats = {
+  total: experimentIndex.length,
+  ready: experimentIndex.filter((e) => e.status === 'ready').length,
+  chapters: chapters.length
+}
