@@ -17,6 +17,11 @@ const experimentModules = {
     loader: () => import('./riemann/RiemannSum.vue'),
     delay: 120,
     timeout: 20000
+  }),
+  accumulation: defineAsyncComponent({
+    loader: () => import('./accumulation/AccumulationSum.vue'),
+    delay: 120,
+    timeout: 20000
   })
 }
 

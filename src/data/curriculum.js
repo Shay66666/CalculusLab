@@ -168,6 +168,14 @@ export const chapters = [
         focus: ['黎曼和', '可积性', '正负面积', '误差阶']
       },
       {
+        slug: 'accumulation',
+        title: '变上限积分与微积分基本定理',
+        status: 'ready',
+        phase: 'v0.2.1',
+        summary: '拖动积分上限，看面积如何累积成函数；用差商与数值导数独立检验 F′ = f。',
+        focus: ['变上限积分', '基本定理', '差商', '累积量']
+      },
+      {
         slug: 'solid-of-revolution',
         title: '旋转体体积',
         status: 'planned',
