@@ -22,3 +22,6 @@ yarn-error.log*
 .idea/
 .DS_Store
 Thumbs.db
+
+# 工作区内部数据
+.workbuddy-ai/
