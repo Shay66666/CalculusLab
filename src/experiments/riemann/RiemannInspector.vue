@@ -106,7 +106,8 @@ const statusBadge = computed(() => {
   if (s === 'equal') return { tone: 'ok', text: '区间退化' }
   if (s === 'improper') return { tone: 'warn', text: '反常积分' }
   if (s === 'improper-divergent') return { tone: 'error', text: '积分不存在' }
-  if (s === 'uncertain') return { tone: 'warn', text: '未收敛' }
+  if (s === 'partial') return { tone: 'error', text: '结果不完整' }
+  if (s === 'uncertain') return { tone: 'warn', text: '不可靠' }
   return { tone: 'error', text: '无法计算' }
 })
 
@@ -118,13 +119,17 @@ const deltaX = computed(() => approx.value?.h ?? null)
 const signedValue = computed(() => (Number.isFinite(current.value?.value) ? current.value.value : null))
 
 const isBroken = computed(
-  () => statusBadge.value.tone === 'error' || current.value?.status === 'improper-divergent'
+  () =>
+    statusBadge.value.tone === 'error' ||
+    current.value?.status === 'improper-divergent' ||
+    current.value?.status === 'partial'
 )
 
 const uncertainNote = computed(() => {
   const a = current.value
   if (!a) return ''
-  if (a.status === 'uncertain') return a.message || '数值积分未收敛'
+  if (a.status === 'uncertain') return a.message || '数值结果不可靠'
+  if (a.status === 'partial') return a.message || '部分子区间无法积分，结果不完整'
   return ''
 })
 
@@ -435,7 +440,10 @@ const rangeInvalid = computed(() => !Number.isFinite(lower.value) || !Number.isF
           <dd class="mono">{{ fmt(signedValue, 8) }}</dd>
         </div>
         <div class="readout__row">
-          <dt>参考值误差估计</dt>
+          <dt>
+            算法内部误差估计
+            <span class="readout__note">（非严格上界）</span>
+          </dt>
           <dd class="mono">{{ refErrorText }}</dd>
         </div>
         <div class="readout__row readout__row--accent">
@@ -487,6 +495,12 @@ const rangeInvalid = computed(() => !Number.isFinite(lower.value) || !Number.isF
         </ul>
       </div>
 
+      <div v-else-if="current?.status === 'uncertain'" class="broken broken--warn">
+        <ul class="broken__list">
+          <li v-for="(note, i) in notes" :key="i">{{ note.text }}</li>
+        </ul>
+      </div>
+
       <div v-else-if="current?.status === 'improper'" class="broken broken--warn">
         <p class="broken__title">
           <Icon name="info" :size="12" />
@@ -500,6 +514,14 @@ const rangeInvalid = computed(() => !Number.isFinite(lower.value) || !Number.isF
       <p v-if="current?.zeros?.length" class="zeros">
         区间内变号零点：{{ current.zeros.slice(0, 6).map((z) => fmtX(z, 4)).join('、') }}
         <span v-if="current.zeros.length > 6"> 等 {{ current.zeros.length }} 个</span>
+      </p>
+
+      <p v-if="current?.patched?.length" class="zeros zeros--patch">
+        可去间断点补值：
+        <span v-for="(pt, i) in current.patched.slice(0, 4)" :key="i">
+          x = {{ fmtX(pt.x, 4) }}（取极限 ≈ {{ fmt(pt.limit, 6) }}）<span v-if="i < Math.min(current.patched.length, 4) - 1">、</span>
+        </span>
+        <span v-if="current.patched.length > 4"> 等 {{ current.patched.length }} 个</span>
       </p>
 
       <p class="perf">
@@ -994,6 +1016,12 @@ const rangeInvalid = computed(() => !Number.isFinite(lower.value) || !Number.isF
   word-break: break-all;
 }
 
+.readout__note {
+  color: var(--ink-400);
+  font-size: 0.86em;
+  font-weight: 400;
+}
+
 .readout__row--accent dd {
   font-weight: 650;
   color: var(--accent-ink);
@@ -1047,6 +1075,13 @@ const rangeInvalid = computed(() => !Number.isFinite(lower.value) || !Number.isF
   font-size: 10.5px;
   line-height: 1.6;
   color: var(--ink-400);
+}
+
+/* 补值点：不是错误，但需要让学生知道「这一点原本没定义」 */
+.zeros--patch {
+  color: var(--ink-500);
+  border-left: 2px solid var(--warn);
+  padding-left: 8px;
 }
 
 /* ---- 异常提示 ---- */

@@ -87,12 +87,47 @@ function median(arr) {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2
 }
 
+/**
+ * 去重排序。
+ *
+ * tol 必须只与「区间宽度」相关，不能带绝对下限 —— 否则 [0, 1e-13] 这种
+ * 极窄区间会被整体判成重复点，积分区间直接消失（v0.2.0 的 P0 缺陷）。
+ */
 function dedupeSorted(values, tol) {
   const out = []
   for (const v of values.slice().sort((p, q) => p - q)) {
     if (!out.length || Math.abs(v - out[out.length - 1]) > tol) out.push(v)
   }
   return out
+}
+
+/* ------------------------------------------------------------------ */
+/* 求值预算：全局共享，而不是每个子区间各自记账                          */
+/* ------------------------------------------------------------------ */
+
+const DEFAULT_TOTAL_BUDGET = 120000
+
+/**
+ * 创建一个可共享的求值预算。
+ * 允许调用方传数字（兼容旧 API）或已有的预算对象（全局共享）。
+ */
+export function makeBudget(limit) {
+  return { limit: isNum(limit) ? limit : DEFAULT_TOTAL_BUDGET, used: 0, exhausted: false }
+}
+
+function resolveBudget(source) {
+  if (source && typeof source === 'object' && isNum(source.limit)) return source
+  return makeBudget(isNum(source) ? source : DEFAULT_BUDGET)
+}
+
+/** 从预算里扣一次求值；已耗尽则返回 false */
+function spend(budget) {
+  if (budget.used >= budget.limit) {
+    budget.exhausted = true
+    return false
+  }
+  budget.used++
+  return true
 }
 
 /** 把奇点位置格式化成可读文本：1e-16 这种浮点噪声一律显示成 0 */
@@ -235,7 +270,8 @@ const DEFAULT_MAX_DEPTH = 26
  *            exhausted:boolean, invalidAt:number|null}}
  */
 export function adaptiveSimpson(evaluate, a, b, opts = {}) {
-  const budget = opts.budget ?? DEFAULT_BUDGET
+  // budget 可以是数字（本次调用的独立预算），也可以是共享的预算对象（全局预算）
+  const budget = resolveBudget(opts.budget)
   const maxDepth = opts.maxDepth ?? DEFAULT_MAX_DEPTH
   const relTol = opts.relTol ?? 1e-11
   const absTol = opts.absTol ?? 1e-12
@@ -243,7 +279,7 @@ export function adaptiveSimpson(evaluate, a, b, opts = {}) {
   const state = { evals: 0, exhausted: false, invalidAt: null, depthLimited: false }
 
   function f(x) {
-    if (state.evals >= budget) {
+    if (!spend(budget)) {
       state.exhausted = true
       return null
     }
@@ -266,7 +302,17 @@ export function adaptiveSimpson(evaluate, a, b, opts = {}) {
   const fb = f(B)
   const fm = f((A + B) / 2)
   if (fa === null || fb === null || fm === null) {
-    return { ok: false, status: 'invalid', value: null, error: null, evals: state.evals, exhausted: false, invalidAt: state.invalidAt }
+    // 预算耗尽 ≠ 函数无定义：两者必须区分，否则界面会把「算不完」报成「算不了」
+    const st = state.exhausted ? 'exhausted' : 'invalid'
+    return {
+      ok: false,
+      status: st,
+      value: null,
+      error: null,
+      evals: state.evals,
+      exhausted: state.exhausted,
+      invalidAt: state.invalidAt
+    }
   }
 
   const whole = ((B - A) / 6) * (fa + 4 * fm + fb)
@@ -330,15 +376,73 @@ const SING_SCAN = 401
 const MAX_SING_SEEDS = 24
 const PROBE_H = [1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-9, 1e-12]
 
+/** 最小二乘直线拟合，返回斜率与斜率的标准误 */
+function linearFit(pts) {
+  const n = pts.length
+  if (n < 2) return { slope: 0, sigma: Infinity, n }
+  let sx = 0
+  let sy = 0
+  let sxx = 0
+  let sxy = 0
+  let syy = 0
+  for (const [x, y] of pts) {
+    sx += x
+    sy += y
+    sxx += x * x
+    sxy += x * y
+    syy += y * y
+  }
+  const den = n * sxx - sx * sx
+  if (Math.abs(den) < 1e-18) return { slope: 0, sigma: Infinity, n }
+  const slope = (n * sxy - sx * sy) / den
+  const intercept = (sy - slope * sx) / n
+  let ssr = 0
+  for (const [x, y] of pts) {
+    const e = y - (intercept + slope * x)
+    ssr += e * e
+  }
+  const dof = n - 2
+  // 斜率标准误：σ_resid / sqrt(Sxx)，Sxx = (n·sxx − sx²)/n
+  const sxxCentered = den / n
+  const sigma =
+    dof > 0 && sxxCentered > 0 ? Math.sqrt(Math.max(0, ssr / dof) / sxxCentered) : Infinity
+  return { slope, intercept, sigma, ssr, n }
+}
+
+/**
+ * 由「发散阶估计」判定该侧反常积分是否收敛。
+ *
+ * 数学判据是 k < 1 收敛、k ≥ 1 发散，但 k 的数值估计本身有误差，
+ * 因此必须用拟合的标准误做区间判断，而不是拿一个固定阈值硬切：
+ *   - k + 2σ < 1        → 收敛（可以放心外推）
+ *   - k − 2σ ≥ 1        → 发散
+ *   - 其余（含曲率过大）  → 无法判定，交给调用方返回 uncertain
+ *
+ * 曲率（两端窗口斜率之差）用来排除「对数型奇点」：它虽然可积，
+ * 但 log|f| 对 log h 不是直线，幂律外推会给出系统性偏差。
+ */
+function classifyExponent(k, sigma, curvature) {
+  if (!isNum(k) || !isNum(sigma)) return 'unknown'
+  if (curvature > 0.05) return 'unknown'
+  if (k + 2 * sigma < 1) return 'convergent'
+  if (k - 2 * sigma >= 1 - 1e-9) return 'divergent'
+  return 'unknown'
+}
+
 /**
  * 沿一个方向逼近 x0，判断 |f| 是否无界，并估计发散阶 k。
- * |f(x0+dir·h)| ≈ C·h^(−k)，k ≥ 1 时该侧积分发散（对数发散对应 k≈0，仍收敛）。
+ * |f(x0+dir·h)| ≈ C·h^(−k)；k < 1 时该侧积分收敛，k ≥ 1 时发散。
+ *
+ * 返回的 `coef` 是幂律系数 C 的估计（供奇异项扣除使用），
+ * `sigma` 是 k 的标准误，`curvature` 是两端拟合斜率之差。
  */
 function probeSide(evaluate, x0, dir, width) {
   const mags = []
   const hs = []
   for (const base of PROBE_H) {
-    const h = base * Math.max(1, Math.min(width, 1e6))
+    // h 必须相对区间宽度，否则 [0,1e-13] 这种窄区间的探测点会全部落到区间外
+    const h = base * width
+    if (!(h > 0) || h > width * 0.5) continue
     const x = x0 + dir * h
     if (x === x0) continue // 浮点分辨率不够，跳过
     const v = safeEval(evaluate, x)
@@ -362,26 +466,47 @@ function probeSide(evaluate, x0, dir, width) {
 
   if (!grew) return { unbounded: false, k: 0, side: dir, mags, hs }
 
-  // 用最小的几个样本做 log|f| ~ −k·log h 的最小二乘
+  // log|f| 对 log h 做最小二乘，斜率取负即 k
   const pts = []
   for (let i = 0; i < hs.length; i++) {
     if (isNum(mags[i]) && mags[i] > 0) pts.push([Math.log(hs[i]), Math.log(mags[i])])
   }
-  const tail = pts.slice(-4)
-  let k = 0
-  if (tail.length >= 2) {
-    const n = tail.length
-    const sx = tail.reduce((s, p) => s + p[0], 0)
-    const sy = tail.reduce((s, p) => s + p[1], 0)
-    const sxx = tail.reduce((s, p) => s + p[0] * p[0], 0)
-    const sxy = tail.reduce((s, p) => s + p[0] * p[1], 0)
-    const den = n * sxx - sx * sx
-    if (Math.abs(den) > 1e-18) k = -(n * sxy - sx * sy) / den
+  if (pts.length < 3) {
+    return { unbounded: true, k: last === Infinity ? 2 : 0, sigma: Infinity, curvature: Infinity, coef: 0, side: dir, mags, hs }
   }
-  if (last === Infinity && k <= 0) k = 2 // 直接溢出但拟合不出阶，按强极点保守处理
+
+  const recent = linearFit(pts.slice(-3))
+  const coarse = linearFit(pts.slice(0, 3))
+  const all = linearFit(pts)
+  let k = -recent.slope
+  let sigma = recent.sigma
+  const curvature = Math.abs(recent.slope - coarse.slope)
+
+  if (last === Infinity && !(k > 0)) {
+    // 直接溢出但拟合不出阶：按强极点保守处理
+    k = 2
+    sigma = 0
+  }
+  if (!isNum(k)) k = 1
   k = Math.max(0, Math.min(6, k))
 
-  return { unbounded: true, k, side: dir, mags, hs }
+  // 幂律系数：用最细的一个样本反推 C = |f|·h^k
+  const hLast = hs[hs.length - 1]
+  const coef = isNum(mags[mags.length - 1]) && mags[mags.length - 1] > 0
+    ? mags[mags.length - 1] * Math.pow(hLast, k)
+    : 0
+
+  return {
+    unbounded: true,
+    k,
+    sigma: isNum(sigma) ? sigma : Infinity,
+    curvature,
+    kAll: -all.slope,
+    coef,
+    side: dir,
+    mags,
+    hs
+  }
 }
 
 /** 在 [x−half, x+half] 内二分逼近 |f| 的局部最大点 */
@@ -420,7 +545,7 @@ function locateBlowup(evaluate, x, half) {
 export function detectSingularities(evaluate, lo, hi, opts = {}) {
   const scan = opts.scanCount ?? SING_SCAN
   const width = hi - lo
-  if (!(width > 0)) return { singularities: [], uncertain: false, evals: 0, scanned: 0 }
+  if (!(width > 0)) return { singularities: [], holes: [], uncertain: false, evals: 0, scanned: 0 }
 
   const xs = []
   const vs = []
@@ -438,13 +563,17 @@ export function detectSingularities(evaluate, lo, hi, opts = {}) {
   // 也不要漏掉 1/√x 这种在采样点附近还只有 20 来大的弱奇点。
   const big = Math.max(20, 8 * scale)
   const step = width / scan
+  // 端点判据必须相对区间宽度 —— 固定 1e-12 会把 [0,1e-13] 的整个区间都当成端点
+  const edgeTol = Math.max(width * 1e-9, Number.MIN_VALUE)
 
   const seeds = []
+  const holeCandidates = []
   if (vs[0] === null) seeds.push({ x: xs[0], endpoint: 'left', mag: Infinity })
   if (vs[scan] === null) seeds.push({ x: xs[scan], endpoint: 'right', mag: Infinity })
   for (let i = 1; i < scan; i++) {
     if (vs[i] === null) {
       seeds.push({ x: xs[i], endpoint: null, mag: Infinity })
+      holeCandidates.push(xs[i])
       continue
     }
     if (Math.abs(vs[i]) > big) seeds.push({ x: xs[i], endpoint: null, mag: Math.abs(vs[i]) })
@@ -476,7 +605,9 @@ export function detectSingularities(evaluate, lo, hi, opts = {}) {
   for (const s of picked) {
     let x0 = s.x
     let blowMag = s.mag
-    const atEndpoint = s.endpoint !== null || Math.abs(x0 - lo) < 1e-12 || Math.abs(x0 - hi) < 1e-12
+    const atLo = Math.abs(x0 - lo) <= edgeTol
+    const atHi = Math.abs(x0 - hi) <= edgeTol
+    const atEndpoint = s.endpoint !== null || atLo || atHi
 
     if (!atEndpoint) {
       const loc = locateBlowup(evaluate, x0, step * 2)
@@ -487,8 +618,8 @@ export function detectSingularities(evaluate, lo, hi, opts = {}) {
       if (!(blowMag === Infinity || blowMag > 1e4 * Math.max(1, scale))) continue
     }
 
-    const left = Math.abs(x0 - lo) < 1e-12 ? { unbounded: false, k: 0 } : probeSide(evaluate, x0, -1, width)
-    const right = Math.abs(x0 - hi) < 1e-12 ? { unbounded: false, k: 0 } : probeSide(evaluate, x0, +1, width)
+    const left = Math.abs(x0 - lo) <= edgeTol ? { unbounded: false, k: 0 } : probeSide(evaluate, x0, -1, width)
+    const right = Math.abs(x0 - hi) <= edgeTol ? { unbounded: false, k: 0 } : probeSide(evaluate, x0, +1, width)
     evals += PROBE_H.length * 2
 
     // 函数在某侧整段无定义：交给积分阶段报「无法求值」，不冒充发散奇点
@@ -500,8 +631,18 @@ export function detectSingularities(evaluate, lo, hi, opts = {}) {
     const kLeft = left.unbounded ? left.k : 0
     const kRight = right.unbounded ? right.k : 0
     const kMax = Math.max(kLeft, kRight)
-    // k < 1 → 该侧 ∫ h^(−k) 收敛；k ≥ 1 → 发散
-    const integrable = (left.unbounded ? kLeft : 0) < 0.95 && (right.unbounded ? kRight : 0) < 0.95
+
+    const vLeft = left.unbounded ? classifyExponent(left.k, left.sigma, left.curvature) : null
+    const vRight = right.unbounded ? classifyExponent(right.k, right.sigma, right.curvature) : null
+    const sides = [vLeft, vRight].filter(Boolean)
+
+    // 任一侧发散 ⇒ 整个奇点发散；任一侧无法判定 ⇒ 整体无法判定
+    let verdict = 'convergent'
+    if (sides.includes('divergent')) verdict = 'divergent'
+    else if (sides.includes('unknown')) verdict = 'unknown'
+
+    // integrable 三态：true / false / null（无法判定）
+    const integrable = verdict === 'divergent' ? false : verdict === 'unknown' ? null : true
 
     let kind = 'pole'
     if (kMax < 0.2) kind = 'log'
@@ -513,10 +654,17 @@ export function detectSingularities(evaluate, lo, hi, opts = {}) {
       kLeft,
       kRight,
       integrable,
+      verdict,
       kind,
-      atEndpoint: atEndpoint || Math.abs(x0 - lo) < 1e-9 || Math.abs(x0 - hi) < 1e-9,
+      atEndpoint: atEndpoint || Math.abs(x0 - lo) < edgeTol || Math.abs(x0 - hi) < edgeTol,
       leftUnbounded: left.unbounded,
-      rightUnbounded: right.unbounded
+      rightUnbounded: right.unbounded,
+      // 幂律系数与发散阶，供奇异项扣除 / 对数代换使用
+      coefLeft: left.unbounded ? left.coef : 0,
+      coefRight: right.unbounded ? right.coef : 0,
+      // 曲率大 ⇒ log|f|–log h 不是直线，幂律模型不可信（对数型奇点）
+      curvLeft: left.unbounded ? left.curvature : 0,
+      curvRight: right.unbounded ? right.curvature : 0
     })
   }
 
@@ -524,13 +672,25 @@ export function detectSingularities(evaluate, lo, hi, opts = {}) {
   for (const s of found) {
     const prev = merged.find((m) => Math.abs(m.x - s.x) < 1e-6 * Math.max(1, width))
     if (!prev) merged.push(s)
-    else if (s.integrable === false) prev.integrable = false
+    else if (s.integrable === false) {
+      prev.integrable = false
+      prev.verdict = 'divergent'
+    } else if (s.integrable === null && prev.integrable !== false) {
+      prev.integrable = null
+      prev.verdict = 'unknown'
+    }
   }
+
+  const holes = holeCandidates.filter(
+    (h) => !merged.some((m) => Math.abs(m.x - h) < step * 3)
+  )
 
   return {
     singularities: merged.sort((p, q) => p.x - q.x),
+    // 采样点本身取不到值、但局部 |f| 并不大的位置：可能是可去间断点
+    holes,
     // 采样是有限的：种子被截断、或某个候选的判定模棱两可时，都不能声称「一定没有奇点」
-    uncertain: picked.length >= MAX_SING_SEEDS,
+    uncertain: picked.length >= MAX_SING_SEEDS || merged.some((m) => m.integrable === null),
     truncated: picked.length >= MAX_SING_SEEDS,
     evals,
     scanned: scan + 1,
@@ -635,39 +795,259 @@ function estimateFiniteLimit(evaluate, x0, lo, hi) {
 
 function patchEvaluator(evaluate, repairs) {
   if (!repairs || repairs.size === 0) return evaluate
-  return (x) => (repairs.has(x) ? repairs.get(x) : evaluate(x))
+  const keys = [...repairs.keys()]
+  return (x) => {
+    for (const k of keys) {
+      // 用邻近匹配而不是精确相等：自适应细分几乎不会刚好落在空洞点上
+      if (Math.abs(x - k) <= Math.max(1e-14, Math.abs(k) * 1e-13)) return repairs.get(k)
+    }
+    return evaluate(x)
+  }
 }
 
-function richardsonImproper(evaluate, p, q, leftK, rightK, leftSing, rightSing, opts) {
+/* ------------------------------------------------------------------ */
+/* 五之二、端点奇点的积分（反常积分参考值）                             */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 端点奇点的积分：令 x = p + w·e^{−t}（右端点同理），把 [p, p+w] 映到 t ∈ [0,∞)。
+ *
+ * 为什么不用「截断 + 幂律外推」：
+ *  - 幂律外推要求 f 严格满足 C·(x−p)^{−k}。对数型奇点（如 1/(x·ln²x)）的
+ *    log|f|–log h 曲线是弯的，外推会给出系统性偏差（实测偏低约 16%）；
+ *  - k→1 时外推比值 4^{1−k}→1，误差被放大。
+ * 代换后被积函数按 e^{−(1−k)t} 或 1/t² 衰减，Simpson 直接收敛；
+ * 再用 T、4T、16T 三档比较，收敛则采纳，仅按 O(1/T) 慢收敛时做一次 Richardson 外推。
+ */
+function logSubIntegral(evaluate, p, q, side, k, opts = {}) {
   const width = q - p
-  const d0 = Math.max(Math.min(width * 1e-4, 1e-4), width * 1e-12)
-  const ds = [d0, d0 / 4, d0 / 16]
+  if (!(width > 0)) return { value: null, error: null, evals: 0, converged: false }
+
+  const w = width * 0.5
+  const kk = Math.min(0.999, Math.max(0.05, isNum(k) ? k : 0.5))
+  // k→1 时衰减极慢，t 区间必须拉长；对数型（k 无意义）用中等区间即可
+  const T0 = Math.min(600, Math.max(40, 60 / (1 - kk)))
+  // x = w·e^{−t} 在 t 很大时会下溢成 0，f 随之溢出成 Infinity。
+  // 把 T 限制在 x 仍可表示的范围；超出部分由调用方的「扣除法」或尾项估计负责。
+  const tCap = Math.max(1, Math.log(Math.max(w, 1e-300) / 1e-300) - 1)
+
+  const g = (t) => {
+    const e = Math.exp(-t)
+    if (!(e > 0)) return 0
+    const x = side === 'left' ? p + w * e : q - w * e
+    const v = safeEval(evaluate, x)
+    return v === null ? null : v * w * e
+  }
+
+  const Ts = []
+  for (const T of [T0, T0 * 4, T0 * 16]) {
+    const capped = Math.min(T, tCap)
+    if (!Ts.length || capped > Ts[Ts.length - 1] * 1.0001) Ts.push(capped)
+  }
+  if (Ts.length < 2) return { value: null, error: null, evals: 0, converged: false }
+
   const vals = []
   let evals = 0
-  for (const d of ds) {
-    const a = p + (leftSing ? d : 0)
-    const b = q - (rightSing ? d : 0)
-    if (!(b > a)) return { value: null, error: null, evals }
-    const r = adaptiveSimpson(evaluate, a, b, { ...opts, relTol: 1e-10 })
+  for (const T of Ts) {
+    const r = adaptiveSimpson(g, 0, T, { ...opts, relTol: 1e-11 })
     evals += r.evals
-    if (r.value === null) return { value: null, error: null, evals }
+    // 子积分的状态必须传上来：旧实现只看 value === null，
+    // 未收敛 / 中途失败的结果会被当成成功值参与外推。
+    if (r.value === null || r.status === 'invalid') {
+      return { value: null, error: null, evals, converged: false }
+    }
     vals.push(r.value)
   }
-  const k = Math.max(leftSing ? leftK : 0, rightSing ? rightK : 0)
-  const power = 1 - k
-  if (power < 0.1) {
-    // 发散阶接近 1，外推会放大噪声，直接取最细一档并放大误差
-    return { value: vals[2], error: Math.abs(vals[2] - vals[1]) * 8 + 1e-8, evals }
+  if (vals.length < 2) return { value: vals[0], error: null, evals, converged: false }
+
+  /**
+   * 尾部估计：t 很大时 g(t) 往往按 A·t^{−p} 衰减（对数型奇点的典型形态），
+   * 于是 ∫_T^∞ g ≈ A·T^{1−p}/(p−1)。用最后三点拟合 (A, p)。
+   * 指数衰减的情形会拟合出很大的 p，尾项自动趋于 0，不会造成偏差。
+   */
+  const tailAt = (T) => {
+    const ts = [T * 0.8, T * 0.9, T]
+    const gs = ts.map((t) => g(t))
+    if (gs.some((v) => v === null || !(v > 0))) return { tail: 0, ok: false }
+    const pts = ts.map((t, i) => [Math.log(t), Math.log(gs[i])])
+    const fit = linearFit(pts)
+    const p = -fit.slope
+    if (!(p > 1.05) || !isNum(fit.intercept)) return { tail: 0, ok: p > 3 }
+    const A = Math.exp(fit.intercept)
+    const tail = (A * Math.pow(T, 1 - p)) / (p - 1)
+    return { tail: isNum(tail) && tail > 0 ? tail : 0, ok: true }
   }
-  const ratio = Math.pow(4, power)
-  const ext = (ratio * vals[2] - vals[1]) / (ratio - 1)
-  return { value: ext, error: Math.abs(ext - vals[2]) + 1e-9, evals }
+
+  const last = vals.length - 1
+  const scale = Math.max(1, Math.abs(vals[last]))
+
+  if (vals.length >= 3) {
+    const d1 = Math.abs(vals[last - 1] - vals[last - 2])
+    const d2 = Math.abs(vals[last] - vals[last - 1])
+    if (d2 <= 1e-10 * scale) {
+      return { value: vals[last], error: Math.max(d2, 1e-12 * scale), evals, converged: true }
+    }
+    // 尾部按 O(1/T) 衰减（1/(x·ln²x) 这类）：比值 4 的 Richardson 外推
+    if (d2 < 0.6 * d1) {
+      const ext = vals[last] + (vals[last] - vals[last - 1]) / 3
+      return {
+        value: ext,
+        error: Math.max(d2, Math.abs(ext - vals[last])),
+        evals,
+        converged: true,
+        extrapolated: true
+      }
+    }
+  }
+
+  // 收敛判据失效（t 区间已撞上下溢边界）：补上拟合出来的尾部
+  const { tail, ok } = tailAt(Ts[Ts.length - 1])
+  const total = vals[last] + tail
+  return {
+    value: total,
+    error: Math.max(Math.abs(tail), 1e-10 * scale),
+    evals,
+    converged: ok,
+    extrapolated: tail > 0
+  }
+}
+
+/**
+ * 解析奇点扣除：把 f 拆成「已知可积的幂律项」+「有界残差」。
+ *
+ *   f(x) ≈ C·(x−p)^{−k}  ⇒  ∫_p^q f = C·δ^{1−k}/(1−k) + ∫_{p+δ}^{q} [f − C(x−p)^{−k}]
+ *
+ * 对纯幂律（x^{−0.95}、x^{−0.99} 这类）第一项是解析精确值，第二项的被积函数
+ * 在端点处相消为 0，自适应 Simpson 可以放心细分。
+ * 这解决了 k→1 时「对数代换需要 t→∞」和「幂律外推比值 4^{1−k}→1」两种失效。
+ */
+function subtractSingular(evaluate, p, q, side, k, coef, opts = {}) {
+  const width = q - p
+  if (!(width > 0) || !(coef > 0) || !isNum(coef)) {
+    return { value: null, error: null, evals: 0, converged: false }
+  }
+  const kk = Math.min(0.999, Math.max(0.01, k))
+
+  // 只负责靠奇点的那一半，另一半（及中间段）交给调用方，
+  // 这样与 logSubIntegral 的覆盖范围一致，不会重复计入。
+  const half = width * 0.5
+  const a0 = side === 'left' ? p : q - half
+  const b0 = side === 'left' ? p + half : q
+
+  // δ 取得让 C·δ^{−k} 不超过 1e6：既能控制相消误差，又不至于让 Simpson 白跑
+  let delta = Math.pow(coef / 1e6, 1 / kk)
+  if (!isNum(delta) || !(delta > 0)) delta = half * 1e-6
+  delta = Math.min(Math.max(delta, half * 1e-12), half * 0.5)
+
+  const a = side === 'left' ? a0 + delta : a0
+  const b = side === 'left' ? b0 : b0 - delta
+  if (!(b > a)) return { value: null, error: null, evals: 0, converged: false }
+
+  // 这一半区间上的幂律积分（解析值）：
+  //   ∫_{a0}^{b0} C(x−p)^{−k} dx = C·half^{1−k}/(1−k)
+  // 残差 [f − 幂律项] 只在去掉了 δ 的那一段上数值积分（[p, p+δ] 上残差≈0，忽略）。
+  const model = (coef * Math.pow(half, 1 - kk)) / (1 - kk)
+
+  const resid = (x) => {
+    const d = side === 'left' ? x - p : q - x
+    const v = evaluate(x)
+    if (!isNum(v)) return v
+    return v - coef * Math.pow(d, -kk)
+  }
+
+  const r = adaptiveSimpson(resid, a, b, opts)
+  if (r.value === null || r.status === 'invalid') {
+    return { value: null, error: null, evals: r.evals, converged: false }
+  }
+
+  // 端点残差 × δ 是「被丢掉的那一小段」的量级上界，计入误差
+  const edge = Math.abs(safeEval(resid, a) ?? 0) * delta
+  return {
+    value: model + r.value,
+    error: Math.abs(model) * 1e-12 + (r.error ?? 0) + edge,
+    evals: r.evals,
+    converged: r.ok
+  }
+}
+
+/**
+ * 选一种方式算「某一侧带奇点」的积分。
+ *
+ * k ≤ 0.85：对数代换，被积函数衰减足够快，不需要任何模型假设；
+ * k > 0.85：解析扣除，因为此时 e^{−(1−k)t} 衰减太慢、t 区间会撞上下溢边界。
+ */
+function sideIntegral(evaluate, p, q, side, s, opts) {
+  const atLeft = side === 'left'
+  const unbounded = atLeft ? s.rightUnbounded : s.leftUnbounded
+  const k = atLeft ? (unbounded ? s.kRight : s.kLeft) : (unbounded ? s.kLeft : s.kRight)
+  const coef = atLeft ? (unbounded ? s.coefRight : s.coefLeft) : (unbounded ? s.coefLeft : s.coefRight)
+  const curv = atLeft ? (unbounded ? s.curvRight : s.curvLeft) : (unbounded ? s.curvLeft : s.curvRight)
+  // 曲率大说明不是幂律（对数型），解析扣除的模型不成立，改用对数代换
+  if (k > 0.85 && coef > 0 && !(curv > 0.05)) {
+    return subtractSingular(evaluate, p, q, side, k, coef, opts)
+  }
+  return logSubIntegral(evaluate, p, q, side, k, opts)
+}
+
+/**
+ * 带端点奇点的子区间积分。
+ * 每侧各处理一半，中间剩余部分照常自适应 Simpson。
+ *
+ * 与旧实现的关键差别：旧版只检查 `r.value === null`，忽略了
+ * adaptiveSimpson 返回的 ok / status，未收敛的结果会被当成成功值累加。
+ */
+function improperPiece(evaluate, p, q, sL, sR, opts = {}) {
+  const width = q - p
+  let value = 0
+  let error = 0
+  let evals = 0
+  let converged = true
+  let mid = p
+  let end = q
+
+  if (sL) {
+    const r = sideIntegral(evaluate, p, q, 'left', sL, opts)
+    evals += r.evals
+    if (r.value === null) return { value: null, error: null, evals, converged: false }
+    value += r.value
+    error += r.error ?? 0
+    if (!r.converged) converged = false
+    mid = p + width * 0.5
+  }
+
+  if (sR) {
+    const r = sideIntegral(evaluate, p, q, 'right', sR, opts)
+    evals += r.evals
+    if (r.value === null) return { value: null, error: null, evals, converged: false }
+    value += r.value
+    error += r.error ?? 0
+    if (!r.converged) converged = false
+    end = q - width * 0.5
+  }
+
+  if (end > mid) {
+    const r = adaptiveSimpson(evaluate, mid, end, opts)
+    evals += r.evals
+    if (r.value === null) return { value: null, error: null, evals, converged: false }
+    value += r.value
+    error += r.error ?? 0
+    if (!r.ok) converged = false
+  }
+
+  return { value, error, evals, converged }
 }
 
 /* ------------------------------------------------------------------ */
 /* 六、主入口：完整积分分析                                            */
 /* ------------------------------------------------------------------ */
 
+/**
+ * 片段符号投票：在片段内取 5 个点，看正号多还是负号多。
+ *
+ * 注意：这只是一个「显示用」的初判。高频函数可能在片段内多次变号，
+ * 投票会给出错误结论，因此正负面积最终以「该片段的积分值符号」为准，
+ * 并用 `signConflict` 把两者不一致的情况报出来。
+ */
 function pieceSign(evaluate, p, q) {
   const ts = [0.5, 0.25, 0.75, 0.125, 0.875]
   let pos = 0
@@ -682,15 +1062,64 @@ function pieceSign(evaluate, p, q) {
 }
 
 /**
+ * 采样混叠交叉验证。
+ *
+ * 自适应 Simpson 只在 2 的幂次分点上取样。如果函数周期恰好与这些分点同步
+ * （例如 1+cos(3200πx) 在 0、0.5、1 处都等于 2），细分判据会看到 delta=0
+ * 而立刻接受一个完全错误的结果。
+ *
+ * 这里用「无理相位 + 均匀分布」的确定性采样（黄金分割偏移）估计 f 与 |f|
+ * 在区间上的平均值，再乘区间长度，得到与 Simpson 完全独立的两个参照量：
+ *   - est     ↔ 有向积分
+ *   - areaEst ↔ 几何总面积
+ * 两者对不上就说明数值结果不可信，应返回 uncertain。
+ */
+function crossCheck(evaluate, lo, hi, opts = {}) {
+  const N = opts.crossSamples ?? 1024
+  const width = hi - lo
+  if (!(width > 0)) return null
+  const phi = 0.6180339887498949
+
+  let sum = 0
+  let absSum = 0
+  let sum2 = 0
+  let n = 0
+  for (let i = 0; i < N; i++) {
+    const t = (i + phi) / N
+    const x = lo + width * t
+    const v = safeEval(evaluate, x)
+    if (v === null) continue
+    sum += v
+    absSum += Math.abs(v)
+    sum2 += v * v
+    n++
+  }
+  if (n < 16) return null
+
+  const mean = sum / n
+  const meanAbs = absSum / n
+  const varF = Math.max(0, sum2 / n - mean * mean)
+  const varAbs = Math.max(0, sum2 / n - meanAbs * meanAbs)
+  return {
+    est: mean * width,
+    areaEst: meanAbs * width,
+    se: Math.sqrt(varF / n) * width,
+    seAbs: Math.sqrt(varAbs / n) * width,
+    samples: n
+  }
+}
+
+/**
  * 完整分析 ∫_a^b f(x)dx。
  *
  * @param {(x:number)=>number} evaluate 已编译的一元函数
  * @param {number} a 下限
  * @param {number} b 上限
- * @param {{budget?:number, scanCount?:number, zeroScan?:number, relTol?:number}} [opts]
+ * @param {{budget?:number|object, scanCount?:number, zeroScan?:number, relTol?:number}} [opts]
  *
  * @returns {{
- *   ok:boolean, status:'ok'|'equal'|'improper'|'improper-divergent'|'uncertain'|'invalid',
+ *   ok:boolean,
+ *   status:'ok'|'equal'|'improper'|'improper-divergent'|'uncertain'|'partial'|'invalid',
  *   a:number, b:number, lo:number, hi:number, swapped:boolean, equal:boolean,
  *   value:number|null, absValue:number|null,
  *   positive:number|null,   // 正区域几何面积（≥ 0）
@@ -698,7 +1127,7 @@ function pieceSign(evaluate, p, q) {
  *   totalArea:number|null,  // 几何总面积 = positive + negative，与积分方向无关
  *   error:number|null, evals:number,
  *   pieces:Array, zeros:number[], singularities:Array,
- *   notes:Array<{level:string,text:string}>, message:string
+ *   flags:object, notes:Array<{level:string,text:string}>, message:string
  * }}
  */
 export function analyzeIntegral(evaluate, a, b, opts = {}) {
@@ -725,6 +1154,8 @@ export function analyzeIntegral(evaluate, a, b, opts = {}) {
     pieces: [],
     zeros: [],
     singularities: [],
+    flags: {},
+    patched: [],
     notes,
     message: ''
   }
@@ -732,6 +1163,13 @@ export function analyzeIntegral(evaluate, a, b, opts = {}) {
   if (!isNum(A) || !isNum(B)) {
     return { ...skeleton, message: '积分上下限不是有效数字' }
   }
+
+  // 全局预算：所有子积分共用一份配额，避免「每个子区间各自 24000 次」被叠加成天文数字
+  const budget =
+    opts.budget && typeof opts.budget === 'object' && isNum(opts.budget.limit)
+      ? opts.budget
+      : makeBudget(isNum(opts.budget) ? opts.budget : DEFAULT_TOTAL_BUDGET)
+  const subOpts = { ...opts, budget }
 
   const lo = Math.min(A, B)
   const hi = Math.max(A, B)
@@ -755,14 +1193,27 @@ export function analyzeIntegral(evaluate, a, b, opts = {}) {
     }
   }
 
+  const flags = {
+    partialFailure: false, // 有子区间积分失败，结果不完整
+    nonConverged: false, // 自适应细分未收敛
+    aliasing: false, // 采样混叠交叉验证不通过
+    signConflict: false, // 片段符号投票与积分值符号不一致
+    unknownSingularity: false, // 存在无法判定收敛性的奇点
+    truncated: false, // 奇点候选被截断
+    zeroSaturated: false // 变号零点过多
+  }
+
   /* ---- 1. 奇点 ---- */
   const sing = detectSingularities(evaluate, lo, hi, opts)
+  budget.used += sing.evals
   let evals = sing.evals
   const singularities = sing.singularities
-  const hard = singularities.filter((s) => !s.integrable)
-  const soft = singularities.filter((s) => s.integrable)
+  const hard = singularities.filter((s) => s.integrable === false)
+  const soft = singularities.filter((s) => s.integrable === true)
+  const dubious = singularities.filter((s) => s.integrable === null)
 
   if (sing.truncated) {
+    flags.truncated = true
     notes.push({
       level: 'warn',
       text: '候选奇点数量超过上限，只分析了其中一部分，区间内可能还有未检出的奇点。'
@@ -775,7 +1226,12 @@ export function analyzeIntegral(evaluate, a, b, opts = {}) {
 
   if (hard.length) {
     const where = hard.map((s) => `x ≈ ${fmtPoint(s.x, hi - lo)}`).join('、')
-    const isPV = hard.length === 1 && hard[0].leftUnbounded && hard[0].rightUnbounded && hard[0].x > lo && hard[0].x < hi
+    const isPV =
+      hard.length === 1 &&
+      hard[0].leftUnbounded &&
+      hard[0].rightUnbounded &&
+      hard[0].x > lo &&
+      hard[0].x < hi
     notes.push({
       level: 'error',
       text: `被积函数在 ${where} 处无界（发散阶 k ≥ 1），该侧的反常积分发散。`
@@ -797,17 +1253,61 @@ export function analyzeIntegral(evaluate, a, b, opts = {}) {
       singularities,
       zeros: [],
       evals,
+      flags,
       message: `被积函数在 ${where} 处无界且反常积分发散，定积分不存在`
     }
   }
 
-  /* ---- 2. 可去间断点补值 ---- */
+  // 发散阶落在临界带（|k−1| 小于拟合误差）或 log|f|–log h 明显不是直线时，
+  // 幂律模型不可信。这里用对数代换做一次独立的收敛性判定：
+  // 收敛 → 按反常积分处理；仍不稳定 → 明确返回 uncertain，绝不硬给结论。
+  let unknownUnresolved = false
+  for (const s of dubious) {
+    const probe = probeConvergence(evaluate, s, lo, hi, subOpts)
+    evals += probe.evals
+    if (probe.converged) {
+      s.integrable = true
+      s.verdict = 'convergent'
+      s.kind = 'log'
+      soft.push(s)
+      const kText = Math.max(s.kLeft ?? 0, s.kRight ?? 0).toFixed(3)
+      notes.push({
+        level: 'info',
+        text: `x ≈ ${fmtPoint(s.x, hi - lo)} 处的发散阶 k ≈ ${kText} 落在临界带（或不是纯幂律），幂律外推不可靠；改用对数代换判定为收敛。`
+      })
+    } else {
+      unknownUnresolved = true
+    }
+  }
+  if (unknownUnresolved) {
+    flags.unknownSingularity = true
+    const where = dubious
+      .filter((s) => s.integrable === null)
+      .map((s) => `x ≈ ${fmtPoint(s.x, hi - lo)}`)
+      .join('、')
+    notes.push({
+      level: 'warn',
+      text: `被积函数在 ${where} 处无界，但发散阶太接近临界值 1（或不是纯幂律），有限精度下无法判定该反常积分是否收敛。`
+    })
+  }
+
+  /* ---- 2. 可去间断点补值（端点 + 区间内部） ---- */
   // 像 sin(x)/x 在 x=0、x·ln x 在 x=0 这类点，函数本身没定义但极限存在。
   // 补上极限值后积分才有意义；补不上（发散 / 振荡）就留给后面的不确定性判定。
+  // 注意：只修改「内部计算用的延拓函数」，原函数的定义域不受影响。
   const repairs = new Map()
-  for (const x of [lo, hi]) {
+  // 补值点对界面是有意义的信息（「这一点原本没定义」），所以结构化地暴露出去，
+  // 而不是让界面去正则匹配 notes 里的中文。
+  const syncPatched = () => {
+    base.patched = [...repairs].map(([x, limit]) => ({ x, limit }))
+  }
+  base.patched = []
+  const repairTol = Math.max(1e-9 * Math.max(1, hi - lo), Number.MIN_VALUE)
+  const repairCandidates = [lo, hi, ...(sing.holes ?? [])]
+  for (const x of repairCandidates) {
+    if (x < lo || x > hi) continue
     if (safeEval(evaluate, x) !== null) continue
-    if (singularities.some((s) => Math.abs(s.x - x) < 1e-9 * Math.max(1, hi - lo))) continue
+    if (singularities.some((s) => Math.abs(s.x - x) < repairTol)) continue
     const lim = estimateFiniteLimit(evaluate, x, lo, hi)
     if (lim !== null) {
       repairs.set(x, lim)
@@ -817,32 +1317,62 @@ export function analyzeIntegral(evaluate, a, b, opts = {}) {
       })
     }
   }
+  syncPatched()
   const fe = patchEvaluator(evaluate, repairs)
+  let feLive = fe
 
   /* ---- 3. 正负分区 ---- */
   const zres = findSignZeros(fe, lo, hi, opts)
   evals += zres.evals
-  const zeros = zres.zeros
+  budget.used += zres.evals
+  let zeros = zres.zeros
   if (zres.saturated) {
+    // 变号零点多到无法可靠分解：此时按零点切分只会得到上千个碎片，
+    // 每个碎片单独积分既昂贵又毫无意义（碎片宽度已接近采样分辨率）。
+    // 直接放弃正负分解，标记不确定，只给一个整体数值供参考。
+    flags.zeroSaturated = true
+    zeros = []
     notes.push({
       level: 'warn',
-      text: '区间内变号零点非常多（> 128 个），正负面积分解可能不完整。'
+      text: '区间内变号零点非常多（> 128 个），已放弃正负面积分解；仅给出整体数值，且不保证可靠。'
     })
   }
 
+  // 去重容差只与区间宽度相关：绝对下限会把 [0, 1e-13] 这类窄区间整体抹掉
+  const widthAll = hi - lo
   const cutSet = [lo, hi, ...zeros, ...soft.map((s) => s.x)]
     .filter((x) => x >= lo && x <= hi)
     .sort((p, q) => p - q)
-  const cuts = dedupeSorted(cutSet, Math.max(1e-12, (hi - lo) * 1e-10))
+  const cuts = dedupeSorted(cutSet, widthAll * 1e-10)
 
-  const singAt = (x) => soft.find((s) => Math.abs(s.x - x) < 1e-9 * Math.max(1, hi - lo)) ?? null
+  const singAt = (x) => soft.find((s) => Math.abs(s.x - x) <= widthAll * 1e-9) ?? null
 
   /* ---- 4. 逐片积分 ---- */
   const pieces = []
   let totalEvals = evals
   let anyInvalid = false
-  let anyExhausted = false
+  let anyNonConverged = false
   let improperUsed = false
+
+  /**
+   * 自适应细分恰好命中一个「函数没定义但极限存在」的点时（如 sin(x)/x 的 x=0，
+   * 401 点扫描并不一定采到它），现场补值并重试一次。
+   * 只改内部延拓函数，原函数定义域不受影响。
+   */
+  const retryWithRepair = (p, q, invalidAt) => {
+    if (!isNum(invalidAt)) return null
+    if (repairs.has(invalidAt)) return null
+    const lim = estimateFiniteLimit(feLive, invalidAt, lo, hi)
+    if (lim === null) return null
+    repairs.set(invalidAt, lim)
+    feLive = patchEvaluator(evaluate, repairs)
+    syncPatched()
+    notes.push({
+      level: 'info',
+      text: `f 在 x = ${fmtPoint(invalidAt, widthAll)} 处没有定义，但极限存在（≈ ${fmtPoint(lim, widthAll)}），已按可去间断点补值计算。`
+    })
+    return adaptiveSimpson(feLive, p, q, subOpts)
+  }
 
   for (let i = 0; i < cuts.length - 1; i++) {
     const p = cuts[i]
@@ -850,34 +1380,33 @@ export function analyzeIntegral(evaluate, a, b, opts = {}) {
     if (!(q > p)) continue
     const sL = singAt(p)
     const sR = singAt(q)
-    const sign = pieceSign(fe, p, q)
+    const sign = pieceSign(feLive, p, q)
 
     let value = null
     let err = null
 
     if (sL || sR) {
       improperUsed = true
-      const r = richardsonImproper(
-        fe,
-        p,
-        q,
-        sL ? Math.max(sL.kLeft, sL.kRight) : 0,
-        sR ? Math.max(sR.kLeft, sR.kRight) : 0,
-        !!sL,
-        !!sR,
-        opts
-      )
+      const r = improperPiece(feLive, p, q, sL, sR, subOpts)
       totalEvals += r.evals
       value = r.value
       err = r.error
       if (value === null) anyInvalid = true
+      else if (!r.converged) anyNonConverged = true
     } else {
-      const r = adaptiveSimpson(fe, p, q, opts)
+      let r = adaptiveSimpson(feLive, p, q, subOpts)
       totalEvals += r.evals
+      if (!r.ok && r.status === 'invalid') {
+        const retry = retryWithRepair(p, q, r.invalidAt)
+        if (retry) {
+          totalEvals += retry.evals
+          r = retry
+        }
+      }
       value = r.value
       err = r.error
       if (!r.ok) {
-        if (r.status === 'exhausted') anyExhausted = true
+        if (r.status === 'exhausted') anyNonConverged = true
         else anyInvalid = true
       }
     }
@@ -885,20 +1414,73 @@ export function analyzeIntegral(evaluate, a, b, opts = {}) {
     pieces.push({ a: p, b: q, sign, value, error: err })
   }
 
-  // 正区域面积 / 负区域面积一律按「几何面积」记为正数：
-  //   有向定积分 = 积分方向 × (正面积 − 负面积)
-  //   几何总面积 = 正面积 + 负面积（与积分方向无关）
-  // 这样交换上下限时只有 value 变号，totalArea 保持不变。
+  // 有向积分独立地按「各子区间有符号积分」求和，不依赖可能出错的正负分类
   const dir = swapped ? -1 : 1
   const goodPieces = pieces.filter((pc) => isNum(pc.value))
-  const positive = goodPieces.filter((pc) => pc.sign > 0).reduce((s, pc) => s + Math.abs(pc.value), 0)
-  const negative = goodPieces.filter((pc) => pc.sign < 0).reduce((s, pc) => s + Math.abs(pc.value), 0)
-  const value = dir * (positive - negative)
+  const signedSum = goodPieces.reduce((s, pc) => s + pc.value, 0)
+  const value = dir * signedSum
+
+  // 正 / 负面积：按「片段积分值的符号」归类，保证 positive − negative ≡ signedSum
+  let positive = 0
+  let negative = 0
+  for (const pc of goodPieces) {
+    if (pc.value >= 0) positive += pc.value
+    else negative += -pc.value
+    // 与投票结果不一致 ⇒ 片段内部还有未检出的变号点，正负分解不可信
+    if (Math.abs(pc.value) > 1e-12 && Math.sign(pc.value) !== pc.sign) flags.signConflict = true
+  }
   const errSum = goodPieces.reduce((s, pc) => s + (isNum(pc.error) ? pc.error : 0), 0)
   const totalArea = positive + negative
 
-  /* ---- 4. 状态判定 ---- */
-  if (anyInvalid && !goodPieces.length) {
+  /* ---- 5. 状态判定 ---- */
+
+  // 5.1 部分子区间积分失败：绝不能把剩下几段的和当成完整积分
+  if (anyInvalid) {
+    const failed = pieces.filter((pc) => !isNum(pc.value))
+    const failedWidth = failed.reduce((s, pc) => s + (pc.b - pc.a), 0)
+    const where = failed
+      .map((pc) => `[${fmtPoint(pc.a, widthAll)}, ${fmtPoint(pc.b, widthAll)}]`)
+      .join('、')
+
+    // 失败区域只占极小比例（例如 sin(1/x) 在 x=0 的孤立不可解析点）：
+    // 这是「无法解析」而不是「区间本身不可积」，归为 uncertain 更准确。
+    if (goodPieces.length && failedWidth <= widthAll * 0.01) {
+      flags.partialFailure = true
+      notes.push({
+        level: 'warn',
+        text: `子区间 ${where}（仅占区间宽度的 ${((failedWidth / widthAll) * 100).toFixed(2)}%）无法解析：该处函数无定义或变化过快，整体数值不可靠。`
+      })
+      return {
+        ...base,
+        ok: false,
+        status: 'uncertain',
+        singularities,
+        zeros,
+        evals: totalEvals,
+        pieces,
+        flags,
+        message: '区间内存在无法解析的极小段，无法给出可靠数值'
+      }
+    }
+
+    flags.partialFailure = true
+    if (goodPieces.length) {
+      notes.push({
+        level: 'error',
+        text: `子区间 ${where} 无法积分（函数在该段无定义或数值溢出）。其余子区间虽然算出了数，但缺失这一段之后的和不是本区间的定积分。`
+      })
+      return {
+        ...base,
+        ok: false,
+        status: 'partial',
+        singularities,
+        zeros,
+        evals: totalEvals,
+        pieces,
+        flags,
+        message: `部分子区间（${where}）无法积分，不能给出完整积分值`
+      }
+    }
     notes.push({
       level: 'warn',
       text: '区间内存在无法求值的点（无定义或数值溢出），未能得到可靠数值。'
@@ -911,33 +1493,72 @@ export function analyzeIntegral(evaluate, a, b, opts = {}) {
       zeros,
       evals: totalEvals,
       pieces,
+      flags,
       message: '被积函数在区间内存在无法求值的点，无法给出可靠数值'
     }
   }
 
-  if (anyExhausted) {
+  // 5.2 未收敛
+  if (anyNonConverged) {
+    flags.nonConverged = true
     notes.push({
       level: 'warn',
-      text: '自适应细分达到预算上限仍未收敛（常见于高频振荡），下面的数值只是粗略估计，不能当作准确结果。'
+      text: '自适应细分达到预算上限或截断误差未收敛（常见于高频振荡、或发散阶接近 1 的奇点），下面的数值只是粗略估计。'
     })
+  }
+
+  // 3. 采样混叠交叉验证：只在「准备宣布成功」且函数有界时做。
+  //    无界函数（反常积分）的 E[f²] 可能发散，蒙特卡罗型估计没有意义，必须跳过。
+  if (!flags.nonConverged && !improperUsed && !soft.length) {
+    const cc = crossCheck(fe, lo, hi, opts)
+    if (cc) {
+      evals += cc.samples
+      budget.used += cc.samples
+      // crossCheck 按 lo→hi 的方向给值，而 value 已经乘过 dir；比较前必须统一方向。
+      const ccSigned = dir * cc.est
+      const scale = Math.max(1, Math.abs(value), Math.abs(ccSigned))
+      const vTol = Math.max(5 * cc.se, 1e-9 * scale)
+      const aTol = Math.max(5 * cc.seAbs, 1e-9 * scale)
+      if (Math.abs(value - ccSigned) > vTol || Math.abs(totalArea - cc.areaEst) > aTol) {
+        flags.aliasing = true
+        notes.push({
+          level: 'error',
+          text: `采样混叠交叉验证未通过：自适应 Simpson 给出 ${Number(value.toPrecision(6))}，而独立相位采样估计为 ${Number(ccSigned.toPrecision(6))}（几何总面积 ${Number(totalArea.toPrecision(6))} vs ${Number(cc.areaEst.toPrecision(6))}）。函数在区间内变化太快，有限采样无法可靠分辨。`
+        })
+        notes.push({
+          level: 'error',
+          text: '因此本区间不给出任何数值结果——两种互相独立的算法都对不上，说明采样已经失真，此时报出的任何一个数都可能是错的。'
+        })
+      }
+    }
+  }
+
+  if (flags.nonConverged || flags.aliasing || unknownUnresolved) {
+    // 混叠一旦确认，所有基于同一套采样的派生量（有向积分、正负面积、总面积）都不可信。
+    // 与其给出一个看起来像结论的错数，不如明确说「算不出来」。
+    const reportable = !flags.aliasing
     return {
       ...base,
       ok: false,
       status: 'uncertain',
-      value,
-      absValue: Math.abs(value),
-      positive,
-      negative,
-      totalArea,
-      error: Math.max(errSum, Math.abs(value) * 1e-2),
+      value: reportable ? value : null,
+      absValue: reportable ? Math.abs(value) : null,
+      positive: reportable ? positive : null,
+      negative: reportable ? negative : null,
+      totalArea: reportable ? totalArea : null,
+      error: reportable ? Math.max(errSum, Math.abs(value) * 1e-2) : null,
       singularities,
       zeros,
       evals: totalEvals,
       pieces,
-      message: '数值积分未收敛，结果仅供参考'
+      flags,
+      message: flags.aliasing
+        ? '函数变化太快，有限采样发生混叠，本区间不给数值结果'
+        : '数值积分未收敛或奇点判定不可靠，结果仅供参考'
     }
   }
 
+  // 5.4 收敛的反常积分
   if (improperUsed || soft.length) {
     const where = soft.map((s) => `x ≈ ${fmtPoint(s.x, hi - lo)}`).join('、')
     notes.push({
@@ -948,6 +1569,12 @@ export function analyzeIntegral(evaluate, a, b, opts = {}) {
       level: 'info',
       text: '这已经超出黎曼积分的定义（黎曼积分要求被积函数有界），严格说它属于反常积分。下面给出的是反常积分的数值参考值，不是黎曼和的极限。'
     })
+    if (flags.signConflict) {
+      notes.push({
+        level: 'warn',
+        text: '部分子区间的符号投票与其积分值符号不一致，说明该段内部还有未检出的变号点；正负面积按积分值符号归类。'
+      })
+    }
     return {
       ...base,
       ok: true,
@@ -962,14 +1589,21 @@ export function analyzeIntegral(evaluate, a, b, opts = {}) {
       zeros,
       evals: totalEvals,
       pieces,
+      flags,
       message: `被积函数在 ${where} 处无界：属于反常积分（收敛），不是黎曼意义下的定积分`
     }
   }
 
   notes.push({
     level: 'info',
-    text: '数值参考值由自适应 Simpson 法算出，误差估计见「误差分析」；只有预设中标注解析解的才称为精确值。'
+    text: '数值参考值由自适应 Simpson 法算出；误差是算法内部的误差估计，不是严格的误差上界。只有预设中标注解析解的才称为精确值。'
   })
+  if (flags.signConflict) {
+    notes.push({
+      level: 'warn',
+      text: '部分子区间的符号投票与其积分值符号不一致，说明该段内部还有未检出的变号点；正负面积按积分值符号归类，几何总面积可能不准确。'
+    })
+  }
 
   return {
     ...base,
@@ -985,8 +1619,34 @@ export function analyzeIntegral(evaluate, a, b, opts = {}) {
     zeros,
     evals: totalEvals,
     pieces,
+    flags,
     message: ''
   }
+}
+
+/**
+ * 对「发散阶无法判定」的奇点做一次独立的收敛性判定。
+ * 用对数代换积分该奇点邻域，看 T 与 4T 的结果是否稳定。
+ */
+function probeConvergence(evaluate, s, lo, hi, opts) {
+  const width = hi - lo
+  const w = Math.min(width * 0.25, Math.max(width * 1e-6, 1e-12))
+  let evals = 0
+  let converged = false
+  for (const side of ['left', 'right']) {
+    const unbounded = side === 'left' ? s.leftUnbounded : s.rightUnbounded
+    if (!unbounded) continue
+    const p = side === 'left' ? s.x - w : s.x
+    const q = side === 'left' ? s.x : s.x + w
+    if (!(q > p)) continue
+    const k = side === 'left' ? s.kLeft : s.kRight
+    const r = logSubIntegral(evaluate, p, q, side, k, opts)
+    evals += r.evals
+    if (r.converged && r.value !== null) converged = true
+    else converged = false
+    if (!converged) break
+  }
+  return { converged, evals }
 }
 
 /* ------------------------------------------------------------------ */

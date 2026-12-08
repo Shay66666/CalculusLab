@@ -425,3 +425,183 @@ test('积分-37 所有预设教学案例都能算出结果或给出明确状态'
     assert.ok(Array.isArray(r.notes))
   }
 })
+
+/* ================================================================== */
+/* 六、v0.2.0-patch.1 回归：错误结论不得进入课堂                        */
+/* ================================================================== */
+
+test('积分-38 部分子区间失败时不得把剩余部分当成完整积分', () => {
+  // sqrt(x)·(x−0.5) 在 [−1,1]：x<0 全段无定义。
+  // 旧实现只把 [0.5,1] 的积分 0.113807 当成整个区间的结果并返回 ok。
+  const r = analyzeIntegral((x) => (x < 0 ? NaN : Math.sqrt(x) * (x - 0.5)), -1, 1)
+  assert.equal(r.ok, false, '缺失子区间时绝不能返回成功')
+  assert.equal(r.status, 'partial')
+  assert.equal(r.value, null, '不完整的和不能当作积分值')
+  assert.equal(r.positive, null)
+  assert.equal(r.totalArea, null)
+  assert.equal(r.flags.partialFailure, true)
+  assert.ok(r.notes.some((n) => n.text.includes('不是本区间的定积分')))
+})
+
+test('积分-39 临界指数 x^(−0.95) 在 [0,1] 上收敛，值 20', () => {
+  // 旧实现用 k<0.95 判定，恰好落在边界上，只算出 9.0144。
+  const r = analyzeIntegral((x) => Math.pow(x, -0.95), 0, 1)
+  assert.equal(r.status, 'improper')
+  near(r.value, 20, 1e-8)
+})
+
+test('积分-40 临界指数 x^(−0.97) 在 [0,1] 上收敛，值 100/3', () => {
+  // 旧实现误判为发散。
+  const r = analyzeIntegral((x) => Math.pow(x, -0.97), 0, 1)
+  assert.equal(r.status, 'improper')
+  near(r.value, 100 / 3, 1e-8)
+})
+
+test('积分-41 临界指数 x^(−0.99) 在 [0,1] 上收敛，值 100', () => {
+  const r = analyzeIntegral((x) => Math.pow(x, -0.99), 0, 1)
+  assert.equal(r.status, 'improper')
+  near(r.value, 100, 1e-8)
+})
+
+test('积分-42 临界带两侧仍要分清：1/x 发散、x^(−0.999) 收敛', () => {
+  const div = analyzeIntegral((x) => 1 / x, 0, 1)
+  assert.equal(div.status, 'improper-divergent')
+  assert.equal(div.value, null)
+
+  const conv = analyzeIntegral((x) => Math.pow(x, -0.999), 0, 1)
+  assert.notEqual(conv.status, 'improper-divergent')
+  near(conv.value, 1000, 1e-6)
+
+  const over = analyzeIntegral((x) => Math.pow(x, -1.01), 0, 1)
+  assert.equal(over.status, 'improper-divergent')
+})
+
+test('积分-43 对数型奇点 1/(x·ln²x) 在 [0,0.1] 上收敛，值 1/ln10', () => {
+  // 幂律拟合对它无效（log|f|–log h 不是直线），旧实现偏低约 16%。
+  const r = analyzeIntegral((x) => 1 / (x * Math.log(x) ** 2), 0, 0.1)
+  assert.equal(r.status, 'improper')
+  near(r.value, 1 / Math.log(10), 1e-4)
+})
+
+test('积分-44 采样混叠：1+cos(3200πx) 不得返回 2', () => {
+  // 自适应 Simpson 的 2 的幂次分点与周期同步，细分判据看到 delta=0 就接受了错误结果。
+  const r = analyzeIntegral((x) => 1 + Math.cos(3200 * Math.PI * x), 0, 1)
+  assert.notEqual(r.status, 'ok')
+  assert.equal(r.ok, false)
+  assert.equal(r.status, 'uncertain')
+  assert.equal(r.flags.aliasing, true)
+  assert.ok(r.notes.some((n) => n.text.includes('采样混叠')))
+})
+
+test('积分-45 采样混叠：sin(3200πx) 的正负面积不可信', () => {
+  const r = analyzeIntegral((x) => Math.sin(3200 * Math.PI * x), 0, 1)
+  assert.notEqual(r.status, 'ok')
+  assert.equal(r.ok, false)
+  // 有向积分恰好是 0，但几何总面积必须接近 2/π；对不上就应判为不可靠
+  assert.equal(r.status, 'uncertain')
+})
+
+test('积分-46 极窄积分区间不得被去重抹掉', () => {
+  // [0, 1e-13] 宽度小于旧的绝对容差 1e-12，上下限被合并成一个点，返回 0。
+  const r = analyzeIntegral(() => 1e12, 0, 1e-13)
+  assert.equal(r.status, 'ok')
+  near(r.value, 0.1, 1e-12)
+  assert.equal(r.pieces.length, 1)
+})
+
+test('积分-47 区间内部的可去间断点按极限补值（sin x / x 于 [−1,1]）', () => {
+  const f = (x) => (x === 0 ? NaN : Math.sin(x) / x)
+  const r = analyzeIntegral(f, -1, 1)
+  assert.equal(r.status, 'ok')
+  near(r.value, 1.8921661407343662, 1e-9)
+  assert.ok(r.notes.some((n) => n.text.includes('可去间断点')))
+  // 补值只发生在内部延拓函数上，原函数在 0 处仍然没有定义
+  assert.ok(Number.isNaN(f(0)))
+})
+
+test('积分-48 全局求值预算：整个分析的总调用次数有上界', () => {
+  let calls = 0
+  const f = (x) => {
+    calls++
+    return Math.sin(1 / x)
+  }
+  const r = analyzeIntegral(f, 0, 1)
+  assert.ok(calls <= 120000 + 5000, `总求值次数应受全局预算约束，实际 ${calls}`)
+  assert.ok(r.evals <= 120000 + 5000, `r.evals 应受约束，实际 ${r.evals}`)
+  assert.notEqual(r.status, 'ok')
+})
+
+test('积分-49 状态与标记必须传播到结果对象', () => {
+  const partial = analyzeIntegral((x) => (x < 0 ? NaN : Math.sqrt(x) * (x - 0.5)), -1, 1)
+  assert.equal(typeof partial.flags, 'object')
+  assert.equal(partial.flags.partialFailure, true)
+
+  const alias = analyzeIntegral((x) => 1 + Math.cos(3200 * Math.PI * x), 0, 1)
+  assert.equal(alias.flags.aliasing, true)
+
+  const ok = analyzeIntegral((x) => x * x, 0, 2)
+  assert.equal(ok.status, 'ok')
+  assert.equal(ok.flags.aliasing, false)
+  assert.equal(ok.flags.partialFailure, false)
+})
+
+test('积分-50 误差必须标注为算法内部估计，而不是严格上界', () => {
+  const r = analyzeIntegral((x) => x * x, 0, 2)
+  assert.ok(
+    r.notes.some((n) => n.text.includes('不是严格的误差上界')),
+    '必须说明误差估计的性质'
+  )
+})
+
+test('积分-51 有向积分独立于正负分类：变号函数仍给出正确值', () => {
+  // 正负面积按「片段积分值的符号」归类，有向积分按各段有符号积分求和，
+  // 两者必须自洽：positive − negative ≡ 有符号和。
+  // sin(3x) 于 [0,π]：正区 4/3、负区 2/3、有向积分 2/3。
+  const r = analyzeIntegral((x) => Math.sin(3 * x), 0, Math.PI)
+  assert.equal(r.status, 'ok')
+  near(r.value, 2 / 3, 1e-9)
+  near(r.positive, 4 / 3, 1e-9)
+  near(r.negative, 2 / 3, 1e-9)
+  near(r.positive - r.negative, r.value, 1e-9)
+  near(r.totalArea, r.positive + r.negative, 1e-12)
+})
+
+test('积分-52 交换上下限后，混叠交叉验证不得因方向相反而误报', () => {
+  // crossCheck 按 lo→hi 方向给值，而 value 已乘方向因子；若比较时不对齐方向，
+  // 交换上下限就会被误判为「采样混叠」而整段拒绝出数（曾被积分-15 捕获）。
+  const f = (x) => 1 - x * x
+  const fwd = analyzeIntegral(f, -2, 2)
+  const bwd = analyzeIntegral(f, 2, -2)
+  assert.equal(bwd.status, 'ok')
+  assert.equal(bwd.flags.aliasing, false)
+  near(bwd.value, -fwd.value, 1e-10)
+  near(bwd.totalArea, fwd.totalArea, 1e-10)
+})
+
+test('积分-53 确认混叠时不给任何数值，而不是给一个已知错误的数', () => {
+  // 1+cos(3200πx) 的真值是 1，Simpson 给 2；两种独立算法对不上时，任何一个数都可能是错的。
+  const r = analyzeIntegral((x) => 1 + Math.cos(3200 * Math.PI * x), 0, 1)
+  assert.equal(r.status, 'uncertain')
+  assert.equal(r.flags.aliasing, true)
+  assert.equal(r.value, null)
+  assert.equal(r.positive, null)
+  assert.equal(r.negative, null)
+  assert.equal(r.totalArea, null)
+})
+
+test('积分-54 可去间断点的补值点结构化暴露，供界面展示', () => {
+  // 只改内部延拓函数，原函数在 x=0 仍然无定义（不改变定义域）。
+  const f = (x) => (x === 0 ? NaN : Math.sin(x) / x)
+  const r = analyzeIntegral(f, -1, 1)
+  assert.equal(r.status, 'ok')
+  near(r.value, 1.8921661407, 1e-8)
+  assert.equal(r.patched.length, 1)
+  near(r.patched[0].x, 0, 1e-12)
+  near(r.patched[0].limit, 1, 1e-6)
+  assert.equal(Number.isNaN(f(0)), true, '原函数的定义域不应被改动')
+})
+
+test('积分-55 无补值点时 patched 为空数组而不是 undefined', () => {
+  const r = analyzeIntegral((x) => x * x, 0, 1)
+  assert.deepEqual(r.patched, [])
+})
