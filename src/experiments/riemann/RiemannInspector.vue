@@ -128,8 +128,8 @@ const isBroken = computed(
 const uncertainNote = computed(() => {
   const a = current.value
   if (!a) return ''
+  // partial / improper-divergent 有自己的详情块（含标题），这里只补 uncertain 的一行摘要
   if (a.status === 'uncertain') return a.message || '数值结果不可靠'
-  if (a.status === 'partial') return a.message || '部分子区间无法积分，结果不完整'
   return ''
 })
 
