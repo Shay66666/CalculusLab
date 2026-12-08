@@ -234,7 +234,7 @@ v0.1.1 重写了这一层，四条原则写在 `src/core/analysis.js` 的文件�
 | `makeBudget(limit)` | 创建一份可跨子区间共享的求值预算 |
 | `analyzeIntegral(ev, a, b, opts)` | 顶层入口，产出 `value / positive / negative / totalArea / status / flags / patched / notes` 等完整结论 |
 
-`analyzeIntegral` 的 `status` 有七种取值，**只有 `ok` 和 `improper` 才带数值**：
+`analyzeIntegral` 的 `status` 有七种取值。**给不给数值，取决于结论是否可靠，而不是取决于算没算出来**：
 
 | `status` | 含义 | 是否给数 |
 | --- | --- | --- |
