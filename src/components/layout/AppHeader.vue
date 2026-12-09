@@ -74,7 +74,12 @@ const title = computed(() =>
         <Icon name="layers" :size="14" />
         <span class="header-focus-label">参数面板</span>
       </button>
-      <button class="btn btn--sm" type="button" @click="toggleFocus">
+      <button
+        class="btn btn--sm"
+        type="button"
+        :title="state.focusMode ? '退出全屏演示（Esc）' : '进入全屏演示，适合课堂投影'"
+        @click="toggleFocus"
+      >
         <Icon :name="state.focusMode ? 'shrink' : 'expand'" :size="14" />
         <span class="header-focus-label">{{ state.focusMode ? '退出演示' : '全屏演示' }}</span>
       </button>

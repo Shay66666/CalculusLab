@@ -66,10 +66,10 @@ export const chapters = [
       {
         slug: 'derivative-definition',
         title: '切线斜率与导数定义',
-        status: 'planned',
+        status: 'ready',
         phase: '第二阶段',
-        summary: '让 Δx 趋于 0，观察割线如何收敛到切线。',
-        focus: ['导数定义', '差商']
+        summary: '让 Δx 趋于 0，观察割线如何收敛到切线；上下双图同步给出导函数。',
+        focus: ['导数定义', '差商与切线', '左右导数', '微分与局部线性']
       },
       {
         slug: 'derivative-graph',

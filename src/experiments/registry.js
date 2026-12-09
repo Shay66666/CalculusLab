@@ -22,6 +22,11 @@ const experimentModules = {
     loader: () => import('./accumulation/AccumulationSum.vue'),
     delay: 120,
     timeout: 20000
+  }),
+  'derivative-definition': defineAsyncComponent({
+    loader: () => import('./derivative/DerivativeLab.vue'),
+    delay: 120,
+    timeout: 20000
   })
 }
 
