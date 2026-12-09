@@ -20,11 +20,12 @@ const ENGINES = [
   ['webkit', webkit, {}]
 ]
 const CASES = [
-  { slug: '', name: '首页', wait: 1200 },
-  { slug: 'function-plotter', name: '二维：动态函数绘制', wait: 2200 },
-  { slug: 'riemann', name: '二维：黎曼和', wait: 2400 },
-  { slug: 'surface-contour', name: '三维：曲面与等高线', wait: 6000 },
-  { slug: 'double-integral', name: '三维：二重积分', wait: 6000 }
+  // 线上（GitHub Pages）首屏要下载 chunk，等待时间按线上留足；本地跑多等一会儿无害
+  { slug: '', name: '首页', wait: 2500 },
+  { slug: 'function-plotter', name: '二维：动态函数绘制', wait: 4000 },
+  { slug: 'riemann', name: '二维：黎曼和', wait: 4500 },
+  { slug: 'surface-contour', name: '三维：曲面与等高线', wait: 8000 },
+  { slug: 'double-integral', name: '三维：二重积分', wait: 8000 }
 ]
 
 const rows = []
@@ -50,8 +51,11 @@ for (const [name, engine, launchOpts] of ENGINES) {
     try {
       const url = c.slug ? `${BASE}/#/lab/${c.slug}` : `${BASE}/#/`
       await page.goto(url, { waitUntil: 'domcontentloaded' })
-      await page.waitForTimeout(c.wait)
-      const r = await page.evaluate(() => {
+      // 轮询等待「有图」或超时：线上首次要下 4.7 MB 的 plotly，固定等待不可靠
+      const deadline = Date.now() + (c.maxWait ?? 40000)
+      let r = null
+      for (;;) {
+        r = await page.evaluate(() => {
         const stage = document.querySelector('.stage__plot') || document.querySelector('.stage')
         return {
           paths: stage ? stage.querySelectorAll('svg path, svg line, svg polyline').length : 0,
@@ -59,7 +63,12 @@ for (const [name, engine, launchOpts] of ENGINES) {
           err: document.querySelector('.plot__err') ? 1 : 0,
           text: (document.body.innerText || '').trim().length
         }
-      })
+        })
+        const drawnNow = c.slug === '' ? r.text > 60 : r.paths > 0 || r.plots > 0
+        if (drawnNow || Date.now() > deadline) break
+        await page.waitForTimeout(500)
+        await page.waitForLoadState('networkidle').catch(() => {})
+      }
       // 首页没有绘图舞台，判页面有正文即可；实验页必须有图形
       const drawn = c.slug === '' ? r.text > 60 : r.paths > 0 || r.plots > 0
       if (drawn && r.err === 0 && errors.length === 0) ok += 1
@@ -73,9 +82,15 @@ for (const [name, engine, launchOpts] of ENGINES) {
   let deepOk = false
   try {
     await page.goto(`${BASE}/#/lab/surface-contour`, { waitUntil: 'domcontentloaded' })
-    await page.waitForTimeout(5000)
+    for (let i = 0; i < 30; i += 1) {
+      if ((await page.evaluate(() => document.querySelectorAll('.js-plotly-plot').length)) > 0) break
+      await page.waitForTimeout(1000)
+    }
     await page.reload({ waitUntil: 'domcontentloaded' })
-    await page.waitForTimeout(5000)
+    for (let i = 0; i < 30; i += 1) {
+      if ((await page.evaluate(() => document.querySelectorAll('.js-plotly-plot').length)) > 0) break
+      await page.waitForTimeout(1000)
+    }
     const r = await page.evaluate(() => document.querySelectorAll('.js-plotly-plot').length)
     deepOk = r > 0
   } catch {

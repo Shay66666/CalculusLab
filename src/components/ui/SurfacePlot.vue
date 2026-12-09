@@ -135,7 +135,7 @@ onBeforeUnmount(async () => {
 <template>
   <div class="plot">
     <div ref="host" class="plot__host" />
-    <div v-if="loading && !failed" class="plot__hint">正在加载三维绘图…</div>
+    <div v-if="loading && !failed" class="plot__hint">正在加载三维绘图（首次需下载约 4.7 MB 绘图库，可能需要十几秒）…</div>
     <div v-if="failed" class="plot__err">
       三维图渲染失败。可能是 WebGL 不可用 —— 其余读数与公式不受影响。
     </div>

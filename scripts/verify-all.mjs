@@ -32,16 +32,32 @@ function expect(cond, msg) {
 
 const browser = await chromium.launch({ channel: 'chrome' })
 const errors = []
+/** 保留最近一条错误文本，便于定位（不改变判定口径） */
+let lastErrorText = ''
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 page.on('pageerror', (e) => errors.push(`${page.url()} :: ${e.message}`))
 page.on('console', (m) => {
-  if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(`${page.url()} :: ${m.text().slice(0, 120)}`)
+  if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) {
+    lastErrorText = m.text().slice(0, 200)
+    errors.push(`${page.url()} :: ${lastErrorText}`)
+  }
 })
 
 async function visit(slug) {
   errors.length = 0
   await page.goto(`${BASE}/#/lab/${slug}`, { waitUntil: 'domcontentloaded' })
-  await page.waitForTimeout(slug.match(/surface|partial|double/) ? 4200 : 1600)
+  await page.waitForTimeout(slug.match(/surface|partial|double/) ? 2500 : 1200)
+  // 三维实验首次要下 4.7 MB plotly（线上约 15 s）：轮询直到出现图或超时
+  const heavy = /surface|partial|double/.test(slug)
+  const deadline = Date.now() + (heavy ? 45000 : 15000)
+  for (;;) {
+    const has = await page.evaluate(() => {
+      const s = document.querySelector('.stage__plot') || document.querySelector('.stage')
+      return (s?.querySelectorAll('svg path').length ?? 0) > 0 || document.querySelectorAll('.js-plotly-plot').length > 0
+    })
+    if (has || Date.now() > deadline) break
+    await page.waitForTimeout(500)
+  }
   const r = await page.evaluate(() => {
     const stage = document.querySelector('.stage__plot') || document.querySelector('.stage')
     const svgPaths = stage ? stage.querySelectorAll('svg path, svg line, svg polyline').length : 0
