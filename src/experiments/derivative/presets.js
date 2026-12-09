@@ -86,7 +86,7 @@ export const presets = [
     viewDf: { xmin: -2, xmax: 2.2, ymin: -1, ymax: 9.8 },
     exactDf: (x) => Math.exp(x),
     exactDfTex: String.raw`f'(x)=e^{x}`,
-    goal: '唯一（在相差常数意义下）满足 f′ = f 的函数：导函数与原函数完全重合。',
+    goal: 'f′ = f 的通解是 f(x) = C·eˣ（C 为任意常数），eˣ 只是其中 C = 1 的那一个。对这一个解，导函数与原函数的图像完全重合。',
     questions: [
       '下图 f′ 与上图 f 的曲线为什么几乎重合？',
       '把切点拖到 x = 1，切线斜率等于多少？和 f(1) 比较。',
@@ -123,7 +123,9 @@ export const presets = [
     view: { xmin: -3, xmax: 3, ymin: -1.2, ymax: 3.6 },
     viewDf: { xmin: -3, xmax: 3, ymin: -2.2, ymax: 2.2 },
     breaks: [0],
-    exactDf: (x) => Math.sign(x),
+    // 0 处**必须**返回 NaN：|x| 在 0 处不可导，返回 0 会凭空造出一个
+    // 「参考导数」，误差图也会跟着画出一条毫无意义的曲线。
+    exactDf: (x) => (x === 0 ? NaN : Math.sign(x)),
     exactDfTex: String.raw`f'(x)=\operatorname{sign}x\quad(x\ne 0)`,
     goal: '连续但不可导的典型：左右导数分别是 −1 与 +1，在 0 处不相等。',
     questions: [
@@ -165,7 +167,7 @@ export const presets = [
     breaks: [0],
     exactDf: (x) => (x === 0 ? NaN : 0),
     exactDfTex: String.raw`f'(x)=0\quad(x\ne 0)`,
-    goal: '在 0 处跳跃间断：不连续 ⇒ 不可导。左右差商一个冲向 −∞、一个冲向 +∞。',
+    goal: '在 0 处跳跃间断：不连续 ⇒ 不可导。注意 sign 0 = 0，所以左右差商分别是 [sign(−h) − 0]/(−h) 与 [sign(h) − 0]/h，两者都等于 1/h，**同号**地冲向 +∞。',
     questions: [
       'f 在 0 处连续吗？左右极限分别是多少？',
       '把基准点拖到 0.5，导数是多少？为什么那里可导？',
@@ -197,7 +199,7 @@ export const presets = [
   {
     id: 'osc-square',
     name: 'x²·sin(1/x)',
-    tag: '可导但不连续',
+    tag: '可导·f′不连续',
     expr: 'x^2*sin(1/x)',
     fn: (x) => (x === 0 ? NaN : x * x * Math.sin(1 / x)),
     params: { a: 1, b: 1, c: 0 },
@@ -210,6 +212,20 @@ export const presets = [
     exactDf: (x) => (x === 0 ? NaN : 2 * x * Math.sin(1 / x) - Math.cos(1 / x)),
     exactDfTex: String.raw`f'(x)=2x\sin\dfrac{1}{x}-\cos\dfrac{1}{x}\quad(x\ne 0)`,
     goal: '补定义后 f′(0) = 0，但 f′ 在 0 附近剧烈振荡、没有极限 —— 可导不蕴含导函数连续。',
+    // 已知解析结论。这些是**手推的严格结果**，不是数值估计；
+    // 界面上必须与「数值差分得到的读数」分开展示，不能用理论值冒充数值验证。
+    known: {
+      patchOnlyAtPoint: true,
+      derivativeAtPatch: 0,
+      derivativeAtPatchTex: String.raw`f'(0)=\lim_{h\to0}\frac{f(h)-f(0)}{h}=\lim_{h\to0}h\sin\frac{1}{h}=0`,
+      derivativeContinuous: false,
+      facts: [
+        '不补定义时，f 在 x = 0 处无定义，因此谈不上导数。',
+        '补定义 f(0) = 0 之后，差商是 h·sin(1/h)，其绝对值不超过 |h|，所以 f′(0) = 0。这是严格结论，不是数值估计。',
+        'x ≠ 0 时 f′(x) = 2x·sin(1/x) − cos(1/x)。当 x → 0 时 cos(1/x) 在 −1 与 1 之间反复取值，所以 f′ 在 0 处没有极限：f′ 在 0 处不连续。',
+        '补定义只作用于 x = 0 这一个点，它附近任何一个函数值都不会被改动。'
+      ]
+    },
     questions: [
       '不补定义时，能说 f 在 0 处可导吗？为什么不能？',
       '补定义后，差商 (f(h) − f(0))/h = h·sin(1/h) 趋于多少？',

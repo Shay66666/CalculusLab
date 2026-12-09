@@ -26,6 +26,17 @@ import { normalize } from './expression.js'
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v)
 
+/**
+ * 浮点分辨率守卫。
+ *
+ * 当 |h| 小于 x 的 ulp 时，x + h 在双精度下就等于 x，
+ * 差商变成 0/h = 0 —— 这是一个**假的 0**，不是「导数为 0」。
+ * 所有差商入口都必须先过这一关。
+ */
+function stepVanishes(x, h) {
+  return x + h === x || x - h === x
+}
+
 /** 差商方向 */
 export const QUOTIENT_SIDES = ['left', 'right', 'central']
 
@@ -91,10 +102,18 @@ export function differenceQuotient(evaluate, x, h, opts = {}) {
   if (fx === null) return failQuotient('函数在该点无定义', { side, h: step })
 
   if (side === 'central') {
+    if (stepVanishes(X, step)) {
+      return failQuotient('Δx 已小于该点的浮点分辨率：x ± Δx 与 x 相等，差商无意义', { side, h: step, fx })
+    }
     const a = probe(evaluate, X + step)
     const b = probe(evaluate, X - step)
     if (a === null || b === null) {
       return failQuotient('函数在 x ± Δx 处取不到值', { side, h: step, fx, evals: 3 })
+    }
+    const dy = a - b
+    const quotient = dy / (2 * step)
+    if (!isNum(dy) || !isNum(quotient)) {
+      return failQuotient('差商出现 NaN / Infinity（函数值或步长溢出）', { side, h: step, fx, f1: a, f2: b, evals: 3 })
     }
     return {
       ok: true,
@@ -103,17 +122,26 @@ export function differenceQuotient(evaluate, x, h, opts = {}) {
       fx,
       f1: a,
       f2: b,
-      dy: a - b,
-      quotient: (a - b) / (2 * step),
+      dy,
+      quotient,
       reason: '',
       evals: 3
     }
   }
 
   const dir = side === 'left' ? -1 : 1
+  if (stepVanishes(X, step)) {
+    return failQuotient('Δx 已小于该点的浮点分辨率：x + Δx 与 x 相等，差商无意义', { side, h: step, fx })
+  }
   const other = probe(evaluate, X + dir * step)
   if (other === null) {
     return failQuotient('函数在邻近点取不到值', { side, h: step, fx, evals: 2 })
+  }
+
+  const dy = side === 'right' ? other - fx : fx - other
+  const quotient = dy / step
+  if (!isNum(dy) || !isNum(quotient)) {
+    return failQuotient('差商出现 NaN / Infinity（函数值或步长溢出）', { side, h: step, fx, f1: other, evals: 2 })
   }
 
   return {
@@ -123,8 +151,8 @@ export function differenceQuotient(evaluate, x, h, opts = {}) {
     fx,
     f1: side === 'right' ? other : fx,
     f2: side === 'right' ? fx : other,
-    dy: side === 'right' ? other - fx : fx - other,
-    quotient: (side === 'right' ? other - fx : fx - other) / step,
+    dy,
+    quotient,
     reason: '',
     evals: 2
   }
@@ -145,11 +173,19 @@ export function secantQuotient(evaluate, x, h) {
   if (H === 0) {
     return { ok: false, x0: X, y0: probe(evaluate, X), x1: X, y1: probe(evaluate, X), dy: 0, slope: null, reason: 'Δx = 0：P 与 Q 重合，割线没有定义' }
   }
+  if (stepVanishes(X, H)) {
+    return { ok: false, x0: X, y0: probe(evaluate, X), x1: X + H, y1: null, dy: null, slope: null, reason: 'Δx 已小于该点的浮点分辨率：P 与 Q 在双精度下重合' }
+  }
 
   const y0 = probe(evaluate, X)
   const y1 = probe(evaluate, X + H)
   if (y0 === null || y1 === null) {
     return { ok: false, x0: X, y0, x1: X + H, y1, dy: null, slope: null, reason: '函数在 P 或 Q 处取不到值' }
+  }
+  const dy = y1 - y0
+  const slope = dy / H
+  if (!isNum(dy) || !isNum(slope)) {
+    return { ok: false, x0: X, y0, x1: X + H, y1, dy: null, slope: null, reason: '割线斜率出现 NaN / Infinity' }
   }
   return {
     ok: true,
@@ -157,8 +193,8 @@ export function secantQuotient(evaluate, x, h) {
     y0,
     x1: X + H,
     y1,
-    dy: y1 - y0,
-    slope: (y1 - y0) / H,
+    dy,
+    slope,
     reason: ''
   }
 }
@@ -168,9 +204,9 @@ export function secantQuotient(evaluate, x, h) {
 /**
  * 对一组「步长按 2 倍递减」的差商做 Richardson 外推。
  *
- * 前向差商 D(h) = f'(x) + c₁h + c₂h² + …，所以
- *   R₁ = 2D(h/2) − D(h) 消掉 h 项，
- *   R  = (4R₂ − R₁)/3 再消掉 h² 项。
+ * 中心差商 D(h) = f'(x) + c₂h² + c₄h⁴ + …，所以
+ *   R₁ = 2D(h/2) − D(h) 消掉 h² 项，
+ *   R  = (4R₂ − R₁)/3 再消掉 h⁴ 项。
  * 误差用 |R − R₂| 估计 —— 这是估计，不是严格上界。
  */
 function richardsonFromSequence(ds) {
@@ -192,49 +228,194 @@ function richardsonFromSequence(ds) {
   return { value, error }
 }
 
-/**
- * 对 log|D| 关于 log h 做最小二乘，返回斜率。
- *  - 平滑函数：斜率 ≈ 0（差商收敛到有限值）
- *  - 垂直切线：斜率 ≈ −2/3（如 cbrt）
- *  - 跳跃间断：斜率 ≈ −1（差商 ~ 1/h）
- */
-function growthSlope(hs, ds) {
-  const pts = []
-  for (let i = 0; i < ds.length; i++) {
-    const d = ds[i]
-    if (isNum(d) && d !== 0 && hs[i] > 0) pts.push([Math.log(hs[i]), Math.log(Math.abs(d))])
+function envelope(arr) {
+  let m = 0
+  for (const v of arr) {
+    if (!isNum(v)) continue
+    const a = Math.abs(v)
+    if (a > m) m = a
   }
-  if (pts.length < 2) return null
-  const tail = pts.slice(-4)
-  let sx = 0
-  let sy = 0
-  for (const [x, y] of tail) {
-    sx += x
-    sy += y
-  }
-  const mx = sx / tail.length
-  const my = sy / tail.length
-  let num = 0
-  let den = 0
-  for (const [x, y] of tail) {
-    num += (x - mx) * (y - my)
-    den += (x - mx) * (x - mx)
-  }
-  if (!(den > 0)) return null
-  return num / den
+  return m
 }
 
-function sequenceSpread(ds) {
-  if (!ds.length) return 0
-  let lo = Infinity
-  let hi = -Infinity
-  for (const d of ds) {
-    if (!isNum(d)) continue
-    if (d < lo) lo = d
-    if (d > hi) hi = d
+function allSameSign(arr) {
+  let pos = false
+  let neg = false
+  for (const v of arr) {
+    if (!isNum(v) || v === 0) continue
+    if (v > 0) pos = true
+    else neg = true
   }
-  if (!isNum(lo) || !isNum(hi)) return 0
-  return hi - lo
+  return !(pos && neg)
+}
+
+/**
+ * 分析一列差商 {h_k, d_k}（h 单调递减，d_k 是同一侧/同一种差分格式的结果）。
+ *
+ * **不用任何绝对大小阈值。** 「无界」的唯一含义是「随 h → 0 一直在变大」，
+ * 所以判据全部是**跨尺度**的：
+ *
+ *  1. 收敛：存在一段相邻三个差商相对变化 ≤ 1e-2 的窗口 ⇒ 取该窗口做 Richardson 外推。
+ *     （在整条序列里找相对变化最小的窗口，而不是只看最后三个 ——
+ *     最后几个往往已经掉进浮点相消的噪声里。）
+ *  2. 极限为 0：序列不收敛，但 |d| 的上界随 h 减小而趋于 0。
+ *     |d| ≤ ε 对所有足够小的 h 成立 ⇒ |极限| ≤ ε，所以「0 ± ε」是**有依据的**结论。
+ *  3. 无界：包络在增长（末尾三分之一的最小值都远大于开头的包络）。
+ *     用「最小值」而不是「最大值」判，才不会把 sin(5000x) 这种
+ *     差商在 0 附近来回穿过、但上界始终有限的序列误判成发散。
+ *  4. 其余：振荡，不收敛。
+ *
+ * @returns {{status:'converged'|'zero'|'diverging'|'oscillatory'|'insufficient',
+ *            value:number|null, error:number|null, window:number,
+ *            envelopeFirst:number|null, envelopeLast:number|null,
+ *            sameSign:boolean, note:string}}
+ */
+function analyzeSequence(hs, ds, fscale = 0) {
+  const n = ds.length
+  const empty = {
+    status: 'insufficient',
+    value: null,
+    error: null,
+    window: -1,
+    envelopeFirst: null,
+    envelopeLast: null,
+    sameSign: true,
+    note: ''
+  }
+  if (n < 3) return empty
+
+  const m = Math.max(2, Math.floor(n / 3))
+  const envelopeFirst = envelope(ds.slice(0, m))
+  const envelopeLast = envelope(ds.slice(-m))
+  const tail = ds.slice(-m)
+
+  // ---- ① 逐窗口外推，用「相邻外推值之差」挑最可信的那个窗口
+  //
+  // 不能只挑「三个差商相对差最小」的窗口：序列最末端掉进浮点噪声以后，
+  // 连续三个噪声值经常恰好几乎相等，相对差为 0，外推出来的却是个
+  // 只对噪声成立的结果（sin(0.7) 曾因此给出 2.8e-12 的假精度）。
+  // 正确做法是看**外推值本身**是否稳定：
+  //   - 窗口太粗：截断误差大，相邻外推值差别大；
+  //   - 窗口太细：舍入误差大，相邻外推值差别也大；
+  // 取「相邻外推值之差」最小的那个窗口，正好落在两者之间。
+  const extrapolations = []
+  for (let k = 2; k < n; k++) {
+    const win = ds.slice(k - 2, k + 1)
+    if (!win.every(isNum)) continue
+    const { value } = richardsonFromSequence(win)
+    if (isNum(value)) extrapolations.push({ k, value })
+  }
+
+  // 相邻外推值之差还要加上一个**舍入噪声下限**：
+  // 在 h 很小的窗口里，差商本身已经只剩噪声，两个外推值可能碰巧逐位相同
+  // （差为 0），那并不是收敛，只是噪声冻结。噪声量级约为 ε·|f|/h，
+  // 把它计入「差」之后，真正的甜点（截断误差与舍入误差相当处）才会胜出。
+  const noiseAt = (k) => {
+    const h = hs[k]
+    if (!(fscale > 0) || !(h > 0)) return 0
+    return (4 * Number.EPSILON * fscale) / h
+  }
+
+  let pick = null
+  let bestScore = Infinity
+  for (let i = 1; i < extrapolations.length; i++) {
+    const raw = Math.abs(extrapolations[i].value - extrapolations[i - 1].value)
+    const score = raw + noiseAt(extrapolations[i].k)
+    if (score < bestScore) {
+      bestScore = score
+      pick = { ...extrapolations[i], delta: raw, noise: noiseAt(extrapolations[i].k) }
+    }
+  }
+
+  if (pick && isNum(pick.value)) {
+    const mag = Math.max(Math.abs(pick.value), Number.MIN_VALUE)
+    if (pick.delta <= 1e-2 * mag) {
+      return {
+        status: 'converged',
+        value: pick.value,
+        error: Math.max(pick.delta, pick.noise),
+        window: pick.k,
+        envelopeFirst,
+        envelopeLast,
+        sameSign: allSameSign(tail),
+        note: ''
+      }
+    }
+  }
+
+  // ---- ② 上界趋于 0 ⇒ 极限是 0
+  // 判据：末尾包络 ≤ 开头包络的 1/4，且末尾包络本身已经很小（相对整个序列的尺度）。
+  const firstMag = Math.max(envelopeFirst, Number.MIN_VALUE)
+  if (
+    envelopeLast > 0 &&
+    envelopeLast <= 0.25 * envelopeFirst &&
+    envelopeLast <= 1e-6 * Math.max(1, firstMag)
+  ) {
+    return {
+      status: 'zero',
+      value: 0,
+      error: envelopeLast,
+      window: n - 1,
+      envelopeFirst,
+      envelopeLast,
+      sameSign: allSameSign(tail),
+      note: '差商在正负之间摆动，但幅度随 Δx 减小而趋于 0，因此极限为 0（误差不超过末尾幅度）'
+    }
+  }
+
+  // ---- ③ 无界：末尾的**最小值**都在增长
+  const minTail = Math.min(...tail.filter(isNum).map(Math.abs))
+  if (envelopeLast >= 4 * firstMag && minTail >= 0.5 * firstMag) {
+    return {
+      status: 'diverging',
+      value: null,
+      error: null,
+      window: n - 1,
+      envelopeFirst,
+      envelopeLast,
+      sameSign: allSameSign(tail),
+      note: '差商随 Δx 减小而持续增大，没有上界'
+    }
+  }
+
+  // ---- ④ 其余一律当作振荡
+  return {
+    status: 'oscillatory',
+    value: null,
+    error: null,
+    window: -1,
+    envelopeFirst,
+    envelopeLast,
+    sameSign: allSameSign(tail),
+    note: '差商随 Δx 减小不收敛'
+  }
+}
+
+/**
+ * 生成一列差商：h 每次减半，直到浮点再也无法把 x + h 与 x 区分开。
+ *
+ * @param {(h:number)=>{ok:boolean, quotient?:number, evals?:number}|null} sample
+ *        返回 null 表示「这个步长不用再试了」（例如已经落到浮点分辨率以下）
+ */
+function collectSequence(sample, h0, maxSteps = 34) {
+  const hs = []
+  const ds = []
+  let evals = 0
+  let fscale = 0
+  let h = h0
+  for (let i = 0; i < maxSteps; i++) {
+    const r = sample(h)
+    if (r === null) break
+    evals += r.evals ?? 1
+    if (isNum(r.scale)) fscale = Math.max(fscale, Math.abs(r.scale))
+    if (r.ok && isNum(r.quotient)) {
+      hs.push(h)
+      ds.push(r.quotient)
+    }
+    h /= 2
+    if (!(h > 0)) break
+  }
+  return { hs, ds, evals, fscale }
 }
 
 // ---------------------------------------------------------------- 自适应导数
@@ -243,93 +424,130 @@ function sequenceSpread(ds) {
  * Ridders / Richardson 自适应中心差分。
  *
  * 为什么不用固定步长：固定 h 的差商只是「某个尺度下的平均斜率」，
- * h 大时有截断误差，h 小时有浮点相消。Ridders 在多个 h 上做外推，
- * 并给出误差估计，能同时避开这两端。
+ * h 大时有截断误差，h 小时有浮点相消。这里在**一整个尺度范围**上采样，
+ * 找到差商真正稳定的那一段再做外推；找不到稳定段就如实说「不收敛」。
+ *
+ * 特别地：Richardson 表算出一个有限数字**不等于**收敛。
+ * sin(1000x) 在 0 处就是反例 —— 从 h₀ = 0.1 起步时整段都落在振荡区，
+ * 外推表能给出 16.7 这种「看起来像数」的结果，但它没有任何意义。
+ * 所以最终结论由 analyzeSequence 的跨尺度一致性给出。
  *
  * @returns {{ok:boolean, value:number|null, error:number|null,
- *            evals:number, converged:boolean, reason:string}}
+ *            evals:number, converged:boolean, reason:string,
+ *            status?:string}}
  */
 export function richardsonDerivative(evaluate, x, opts = {}) {
   const X = Number(x)
   const h0 = Math.abs(Number(opts.h0 ?? 0.1))
-  const con = Number(opts.con ?? 1.4)
-  const ntab = Math.max(2, Math.min(16, Math.round(opts.ntab ?? 10)))
-  const safe = Number(opts.safe ?? 2)
+  const maxSteps = Math.max(6, Math.min(48, Math.round(opts.steps ?? 34)))
 
-  if (!isNum(X) || !(h0 > 0) || !(con > 1)) {
+  if (!isNum(X) || !(h0 > 0)) {
     return { ok: false, value: null, error: null, evals: 0, converged: false, reason: '基准点或初始步长无效' }
   }
-
-  let evals = 0
-  let h = h0
-
-  const firstRow = () => {
-    const a = probe(evaluate, X + h)
-    const b = probe(evaluate, X - h)
-    evals += 2
-    if (a === null || b === null) return null
-    return (a - b) / (2 * h)
+  // 中心差商用的是 f(x ± h)，但「在 x 处可导」的前提是 f 在 x 处有定义。
+  // 不检查这一条，就会给一个「函数在那里根本没有值」的点算出漂亮的导数。
+  if (probe(evaluate, X) === null) {
+    return { ok: false, value: null, error: null, evals: 1, converged: false, reason: '函数在该点无定义' }
   }
 
-  const D = []
-  let seed = firstRow()
-  if (seed === null) {
-    // 初始 h 太大，落到了定义域外：缩小一个数量级再试
-    h = h0 / 10
-    seed = firstRow()
-    if (seed === null) {
-      return { ok: false, value: null, error: null, evals, converged: false, reason: '基准点两侧取不到函数值' }
-    }
-  }
-  D[0] = [seed]
+  const { hs, ds, evals, fscale } = collectSequence(
+    (h) => {
+      if (stepVanishes(X, h)) return null
+      const a = probe(evaluate, X + h)
+      const b = probe(evaluate, X - h)
+      if (a === null || b === null) return { ok: false, evals: 2 }
+      const q = (a - b) / (2 * h)
+      const scale = Math.max(Math.abs(a), Math.abs(b))
+      return isNum(q)
+        ? { ok: true, quotient: q, evals: 2, scale }
+        : { ok: false, evals: 2, scale }
+    },
+    h0,
+    maxSteps
+  )
 
-  let err = Infinity
-  let best = null
-
-  for (let i = 1; i < ntab; i++) {
-    h /= con
-    const raw = firstRow()
-    if (raw === null) break
-    D[i] = [raw]
-    let fac = con * con
-    for (let j = 1; j <= i; j++) {
-      const prevRow = D[i - 1][j - 1]
-      if (prevRow === undefined) break
-      const val = (D[i][j - 1] * fac - prevRow) / (fac - 1)
-      D[i][j] = val
-      fac *= con * con
-      const errt = Math.max(Math.abs(val - D[i][j - 1]), Math.abs(val - prevRow))
-      if (errt <= err) {
-        err = errt
-        best = val
-      }
-    }
-    if (D[i][i] !== undefined && D[i - 1][i - 1] !== undefined) {
-      if (Math.abs(D[i][i] - D[i - 1][i - 1]) >= safe * err) break
-    }
+  if (ds.length < 3) {
+    return { ok: false, value: null, error: null, evals, converged: false, reason: '基准点两侧取不到足够的函数值' }
   }
 
-  if (!isNum(best)) {
-    return { ok: false, value: null, error: null, evals, converged: false, reason: '外推表没有产生有效结果' }
+  const a = analyzeSequence(hs, ds, fscale)
+  if (a.status === 'converged') {
+    return { ok: true, value: a.value, error: a.error, evals, converged: true, status: a.status, reason: '' }
+  }
+  if (a.status === 'zero') {
+    return { ok: true, value: 0, error: a.error, evals, converged: true, status: a.status, reason: a.note }
   }
   return {
-    ok: true,
-    value: best,
-    error: isNum(err) ? err : null,
+    ok: false,
+    value: null,
+    error: null,
     evals,
-    converged: isNum(err) && err < Infinity,
-    reason: ''
+    converged: false,
+    status: a.status,
+    reason:
+      a.status === 'diverging'
+        ? '中心差商随 Δx 减小而增大，没有有限极限'
+        : '中心差商在多个尺度上都不稳定，无法给出可靠的导数'
   }
 }
 
-/** 依次尝试几个初始步长，返回第一个成功的外推结果 */
+/**
+ * 依次尝试几个初始步长，返回**跨尺度一致**的那个结果。
+ *
+ * 只试一个 h₀ 是不够的：h₀ 太大会整段落在振荡区（sin(1000x)），
+ * h₀ 太小会整段掉进浮点噪声（高阶函数）。所以从大到小试一串，
+ * 优先取「收敛且误差最小」的；全都不收敛就如实失败。
+ */
 export function adaptiveDerivative(evaluate, x, opts = {}) {
   const base = Math.abs(Number(opts.h0 ?? 0.1))
-  for (const factor of [1, 0.1, 0.01]) {
-    const r = richardsonDerivative(evaluate, x, { ...opts, h0: base * factor })
-    if (r.ok) return r
+  // 步长阶梯从 O(1) 开始往下走，**不能只从调用方给的小 h₀ 往下走**。
+  // 原因：|f| 很大时（1e9 + x），小步长会被相消吃光 ——
+  // h = 1e-2 时 f(x+h) − f(x) 的误差是 ulp(1e9)/h ≈ 1.2e-5，
+  // 而 h = 1 时同样的误差只有 1.2e-7。窗口太小反而更不准。
+  const anchor = Math.max(base, 1)
+  const ladder = [1, 0.1, 0.01, 1e-3, 1e-4].map((k) => anchor * k)
+  const tried = []
+  let evals = 0
+
+  for (const h0 of ladder) {
+    const r = richardsonDerivative(evaluate, x, { ...opts, h0 })
+    evals += r.evals
+    tried.push(r)
+    if (r.ok && r.converged) {
+      // 找到了一个收敛结果就先用它；继续往下试一步，看更小的 h₀ 是否给出
+      // 同一个值 —— 两个尺度给同一个数，才叫「跨尺度一致」。
+      const next = richardsonDerivative(evaluate, x, { ...opts, h0: h0 * 0.1 })
+      evals += next.evals
+      if (next.ok && next.converged && isNum(next.value)) {
+        const mag = Math.max(Math.abs(r.value), Math.abs(next.value), Number.MIN_VALUE)
+        if (Math.abs(r.value - next.value) <= 1e-2 * mag) {
+          return { ...r, value: next.error < r.error ? next.value : r.value, evals }
+        }
+        // 两个尺度不一致 ⇒ 这个点对步长太敏感，不能当成可靠结果
+        return {
+          ok: false,
+          value: null,
+          error: null,
+          evals,
+          converged: false,
+          status: 'unstable',
+          reason: '中心差商在不同步长下给出不同结果，无法确认收敛'
+        }
+      }
+      return { ...r, evals }
+    }
   }
-  return { ok: false, value: null, error: null, evals: 0, converged: false, reason: '所有初始步长都无法求值' }
+
+  const last = tried[tried.length - 1]
+  return {
+    ok: false,
+    value: null,
+    error: null,
+    evals,
+    converged: false,
+    status: last?.status ?? 'insufficient',
+    reason: last?.reason || '所有初始步长都无法求值'
+  }
 }
 
 // ---------------------------------------------------------------- 单侧导数
@@ -355,68 +573,94 @@ function failOne(reason, status = 'undefined', extra = {}) {
  * 而左右导数其实是 −1 与 +1。
  *
  * 返回的 status 有四种：
- *  - 'ok'          收敛到有限值（附误差估计）
+ *  - 'ok'          收敛到有限值（附误差估计；极限为 0 时 kind = 'zero'）
  *  - 'infinite'    差商无界增长（垂直切线 / 无穷间断）
  *  - 'oscillatory' 差商随 h 减小不收敛
  *  - 'undefined'   该侧根本取不到函数值（定义域边界）
+ *
+ * 两个曾经的坑，这里都堵上了：
+ *  1. 原来用「差商绝对值 > 1e10 就算无界」——那是错的，
+ *     1e11·x 的导数就是 1e11，它完全正常。现在只看跨尺度增长趋势。
+ *  2. 原来把初始窗口固定在 1e-2。对 log(x) 在 x = 1e-5 这种
+ *     「离定义域边界只有 1e-5」的点，整个窗口都跨在定义域外面，
+ *     于是被误判成「该侧无定义」。现在初始步长会先按 |x| 收一收，
+ *     采样过程中遇到定义域外的点也只是跳过并继续缩小，不会立刻下结论。
  */
 export function oneSidedDerivative(evaluate, x, side, opts = {}) {
   const X = Number(x)
   const dir = side === 'left' ? -1 : 1
-  const h0 = Math.abs(Number(opts.h0 ?? 1e-2))
-  const steps = Math.max(3, Math.min(12, Math.round(opts.steps ?? 8)))
+  const base = Math.abs(Number(opts.h0 ?? 1e-2))
+  const maxSteps = Math.max(6, Math.min(48, Math.round(opts.steps ?? 34)))
 
-  if (!isNum(X) || !(h0 > 0)) return failOne('基准点或初始步长无效')
+  if (!isNum(X) || !(base > 0)) return failOne('基准点或初始步长无效')
 
   const fx = probe(evaluate, X)
   if (fx === null) return failOne('函数在该点无定义', 'undefined', { evals: 1 })
 
-  const hs = []
-  const ds = []
-  let h = h0
-  let evals = 1
-  for (let i = 0; i < steps; i++) {
-    const fh = probe(evaluate, X + dir * h)
-    evals++
-    if (fh !== null) {
-      hs.push(h)
+  // 离 0 很近时，窗口必须比 |x| 更小，否则整段都落在定义域外
+  const h0 = Math.abs(X) > 1e-9 ? Math.min(base, Math.abs(X) / 4) : base
+
+  const { hs, ds, evals, fscale } = collectSequence(
+    (h) => {
+      const xh = X + dir * h
+      if (xh === X) return null
+      const fh = probe(evaluate, xh)
+      // 该步长落到定义域外：记一次求值，继续缩小步长再试
+      if (fh === null) return { ok: false, evals: 1 }
       // 左导数是 [f(x) − f(x−h)]/h，右导数是 [f(x+h) − f(x)]/h。
       // 两者差一个符号，除以 dir 正好统一 —— 不能都写成 (f(x+h) − f(x))/h，
       // 否则 |x| 在 0 处的左导数会被算成 +1。
-      ds.push((fh - fx) / (dir * h))
-    }
-    h /= 2
-  }
+      const q = (fh - fx) / (dir * h)
+      const scale = Math.max(Math.abs(fh), Math.abs(fx))
+      return isNum(q)
+        ? { ok: true, quotient: q, evals: 1, scale }
+        : { ok: false, evals: 1, scale }
+    },
+    h0,
+    maxSteps
+  )
 
   if (ds.length < 3) {
     return failOne('该侧没有足够的函数值', 'undefined', { evals })
   }
 
-  const slope = growthSlope(hs, ds)
-  const last = ds[ds.length - 1]
-  const lastMag = Math.abs(last)
-  const growing = slope !== null && slope < -0.3
-  const huge = lastMag > 1e10
+  const a = analyzeSequence(hs, ds, fscale)
 
-  if (growing || huge) {
+  if (a.status === 'converged' || a.status === 'zero') {
+    return {
+      ok: true,
+      status: 'ok',
+      kind: a.status === 'zero' ? 'zero' : 'finite',
+      value: a.value,
+      error: a.error,
+      sign: Math.sign(a.value) || 0,
+      slope: null,
+      sequence: ds.slice(),
+      evals,
+      note: a.note,
+      reason: ''
+    }
+  }
+
+  if (a.status === 'diverging') {
     return {
       ok: false,
       status: 'infinite',
       kind: 'infinite',
       value: null,
       error: null,
-      sign: Math.sign(last) || 1,
-      slope,
+      sign: Math.sign(ds[ds.length - 1]) || 1,
+      sameSign: a.sameSign,
+      slope: null,
       sequence: ds.slice(),
       evals,
-      reason: '差商随 h 减小而无界增长（垂直切线或无穷间断）'
+      reason: a.sameSign
+        ? '差商随 Δx 减小而无界增长（垂直切线）'
+        : '差商随 Δx 减小而无界增长，且两侧符号相反（尖点）'
     }
   }
 
-  const tail = ds.slice(-4)
-  const spread = sequenceSpread(tail)
-  const scale = Math.max(1, Math.abs(last))
-  if (spread > 0.5 * scale && (slope === null || slope > -0.3)) {
+  if (a.status === 'oscillatory') {
     return {
       ok: false,
       status: 'oscillatory',
@@ -424,28 +668,15 @@ export function oneSidedDerivative(evaluate, x, side, opts = {}) {
       value: null,
       error: null,
       sign: 0,
-      slope,
-      spread,
+      spread: a.envelopeLast,
+      slope: null,
       sequence: ds.slice(),
       evals,
-      reason: '差商随 h 减小不收敛（振荡），该侧导数不存在'
+      reason: '差商随 Δx 减小不收敛（振荡），该侧导数不存在'
     }
   }
 
-  const { value, error } = richardsonFromSequence(ds)
-  if (!isNum(value)) return failOne('外推失败', 'undefined', { evals })
-  return {
-    ok: true,
-    status: 'ok',
-    kind: 'finite',
-    value,
-    error: isNum(error) ? error : null,
-    sign: Math.sign(value) || 0,
-    slope,
-    sequence: ds.slice(),
-    evals,
-    reason: ''
-  }
+  return failOne('该侧没有足够的函数值', 'undefined', { evals })
 }
 
 // ---------------------------------------------------------------- 连续性
@@ -460,89 +691,167 @@ export function oneSidedDerivative(evaluate, x, side, opts = {}) {
  *  - 'infinite'   无穷间断（|f| 随 h → 0 无界增长）
  *  - 'boundary'   定义域边界（只有一侧有定义）
  *  - 'undefined'  两侧都取不到值
+ *  - 'uncertain'  有限采样无法判断
+ *
+ * 判据全部是**跨尺度**的。这里没有任何「|f| > 1e8 就算无穷间断」这类
+ * 绝对大小阈值 —— 那种判据在数学上不成立：常数函数 1e9 既连续又处处可导，
+ * exp(x) 在 x = 21 处（f ≈ 1.3e9）同样连续可导。
  */
+const CONT_LEVELS = 48
+
+/** 某一层窗口的左右差；一侧取不到值时返回 null */
+function levelDiff(level) {
+  return level.l !== null && level.r !== null ? Math.abs(level.r - level.l) : null
+}
+
+/**
+ * 左右差是否随窗口收缩而下降。
+ *
+ * 只要求「最后比最初小一半以上」，不要求全程单调 ——
+ * 很陡但连续的函数（tanh(1e6·x)）在粗窗口下会有一段完全看不出变化的
+ * 平台，直到窗口缩到过渡宽度以内才开始下降。要求全程单调会把这段平台
+ * 判成跳跃，那正是之前的错误。
+ */
+function shrinksWithWindow(seq) {
+  const s = seq.filter(isNum)
+  if (s.length < 2) return false
+  const first = s[0]
+  const last = s[s.length - 1]
+  if (last === 0 || first === 0) return true
+  return last <= 0.5 * first
+}
+
+/**
+ * 一侧的 |f| 是否随窗口收缩而无界增长。
+ *
+ * 三个条件缺一不可：
+ *  ① 单调不减（容许 2% 抖动）—— 排除振荡；
+ *  ② 总体至少翻倍 —— 排除「只是比较大」的常值函数（1e9 的常数函数就在这里被排除）；
+ *  ③ 增量不衰减 —— 排除「趋于有限值」的连续函数（tanh(1e6·x) 在这里被排除）。
+ *
+ * 这里**没有**任何「|f| > 1e8 就算无穷」的绝对阈值：
+ * 那种判据会把 exp(x) 在 x = 21（f ≈ 1.3e9）判成无穷间断。
+ */
+function growsWithoutBound(vals) {
+  const v = vals.filter(isNum).map(Math.abs)
+  if (v.length < 4) return false
+  const tail = v.slice(-Math.min(v.length, 10))
+  for (let i = 1; i < tail.length; i++) {
+    if (tail[i] < 0.98 * tail[i - 1]) return false
+  }
+  const first = tail[0]
+  const last = tail[tail.length - 1]
+  if (!(last >= 2 * first)) return false
+  const inc = []
+  for (let i = 1; i < tail.length; i++) inc.push(tail[i] - tail[i - 1])
+  const maxInc = Math.max(...inc)
+  if (!(maxInc > 0)) return false
+  return inc[inc.length - 1] >= 0.3 * maxInc
+}
+
 export function inspectContinuity(evaluate, x, opts = {}) {
   const X = Number(x)
   if (!isNum(X)) {
     return { ok: false, kind: 'undefined', at: null, left: null, right: null, near: null, far: null, evals: 0, reason: '基准点不是有效数字' }
   }
 
-  const h = Math.max(Math.abs(Number(opts.h ?? 1e-4)), Math.abs(X) * 1e-12, 1e-12)
+  const h = Math.max(Math.abs(Number(opts.h ?? 1e-4)), 1e-12)
   const at = probe(evaluate, X)
-  const l1 = probe(evaluate, X - h)
-  const r1 = probe(evaluate, X + h)
-  const l2 = probe(evaluate, X - 10 * h)
-  const r2 = probe(evaluate, X + 10 * h)
-  const nearL = probe(evaluate, X - h / 10)
-  const nearR = probe(evaluate, X + h / 10)
-  // 再往内缩两个数量级：用来区分「跳跃」与「连续但很陡」。
-  // 跳跃的左右差在 h 缩小时**不变**；连续函数的左右差会随 h 一起缩小。
-  const innerL = probe(evaluate, X - h / 100)
-  const innerR = probe(evaluate, X + h / 100)
-  const evals = 9
+  let evals = 1
 
-  const base = { ok: true, at, left: l1, right: r1, farLeft: l2, farRight: r2, evals, h }
+  // 窗口 h → h/4 → h/16 → …，最多 48 层（覆盖到 h ≈ 1e-33）。
+  // 一直缩到「左右差开始稳定下降」为止：跳跃函数永远不下降，
+  // 所以它会把 48 层全部走完 —— 这是有限采样能给出的最强证据。
+  const levels = []
+  for (let k = 0; k < CONT_LEVELS; k++) {
+    const hk = h / Math.pow(4, k)
+    if (!isNum(hk) || hk <= 0 || stepVanishes(X, hk)) break
+    const l = probe(evaluate, X - hk)
+    const r = probe(evaluate, X + hk)
+    evals += 2
+    levels.push({ h: hk, l, r })
+    if (levels.length >= 5 && shrinksWithWindow(levels.map(levelDiff))) break
+  }
 
-  if (l1 === null && r1 === null) {
+  const base = {
+    ok: true,
+    at,
+    left: levels[0]?.l ?? null,
+    right: levels[0]?.r ?? null,
+    farLeft: levels[1]?.l ?? null,
+    farRight: levels[1]?.r ?? null,
+    evals,
+    h
+  }
+
+  const hasL = levels.some((v) => v.l !== null)
+  const hasR = levels.some((v) => v.r !== null)
+
+  if (!hasL && !hasR) {
     return { ...base, ok: false, kind: 'undefined', near: null, far: null, reason: '两侧都取不到函数值' }
   }
 
-  const grows = (a, b) => a !== null && b !== null && Math.abs(b) > 3 * Math.abs(a) + 1e-9
-  const huge = (v) => v !== null && Math.abs(v) > 1e8
-  const infinite = grows(l1, nearL) || grows(r1, nearR) || huge(l1) || huge(r1)
-
-  const bothSides = l1 !== null && r1 !== null
-
-  if (at === null) {
-    if (!bothSides) return { ...base, kind: 'boundary', near: null, far: null, reason: '只有一侧有定义' }
-    if (infinite) return { ...base, kind: 'infinite', near: null, far: null, reason: '|f| 无界增长' }
-    const scale = Math.max(1, Math.abs(l1), Math.abs(r1))
-    if (Math.abs(r1 - l1) <= 1e-5 * scale) {
-      return { ...base, kind: 'removable', near: Math.abs(r1 - l1), far: null, reason: '左右极限存在且相等，但函数值缺失' }
-    }
-    return { ...base, kind: 'jump', near: Math.abs(r1 - l1), far: null, reason: '左右极限不相等' }
+  // ① 无穷间断：只看跨尺度增长趋势，不看数值大小本身
+  if (growsWithoutBound(levels.map((v) => v.l)) || growsWithoutBound(levels.map((v) => v.r))) {
+    return { ...base, kind: 'infinite', near: null, far: null, reason: '|f| 随窗口收缩而无界增长' }
   }
 
-  if (!bothSides) {
-    if (infinite) return { ...base, kind: 'infinite', near: null, far: null, reason: '|f| 无界增长' }
+  // ② 只有一侧有值。注意：**必须是所有层都只有一侧**。
+  //    初始窗口跨在定义域边界上（log 在 1e-5、sqrt 在 1e-8）时，
+  //    缩小窗口后另一侧就能取到值，那就不是边界点。
+  if (!hasL || !hasR) {
+    if (at === null) {
+      return { ...base, kind: 'boundary', near: null, far: null, reason: '只有一侧有定义' }
+    }
     return {
       ...base,
       kind: 'boundary',
-      definedSide: l1 !== null ? 'left' : 'right',
+      definedSide: hasL ? 'left' : 'right',
       near: null,
       far: null,
       reason: '定义域边界，只有一侧有定义'
     }
   }
 
-  if (infinite) return { ...base, kind: 'infinite', near: null, far: null, reason: '|f| 无界增长' }
+  const both = levels.filter((v) => v.l !== null && v.r !== null)
+  const diffSeq = both.map(levelDiff)
+  const near = diffSeq.length ? diffSeq[0] : null
+  const far = diffSeq.length > 1 ? diffSeq[diffSeq.length - 1] : null
 
-  const near = Math.abs(r1 - l1)
-  const far = l2 !== null && r2 !== null ? Math.abs(r2 - l2) : null
-  const scale = Math.max(1, Math.abs(at), Math.abs(l1), Math.abs(r1))
-  const significant = near > 1e-5 * scale
+  if (both.length < 2) {
+    return { ...base, kind: 'uncertain', near, far, reason: '两侧同时可用的窗口太少，无法判断连续性' }
+  }
 
-  // 真正的判据：窗口从 h 缩到 h/100 时，左右差有没有跟着缩小。
-  //   - 连续（包括 cbrt 这种垂直切线）：差 ∝ h^α，会明显缩小
-  //   - 跳跃：差 ≈ 常数，几乎不变
-  const inner = innerL !== null && innerR !== null ? Math.abs(innerR - innerL) : null
-  const shrinks = inner !== null && inner < 0.6 * near
+  const shrinks = shrinksWithWindow(diffSeq)
 
-  if (significant && !shrinks) {
+  if (at === null) {
+    if (shrinks) {
+      return { ...base, kind: 'removable', near, far, reason: '左右极限存在且相等，但函数值缺失' }
+    }
     return { ...base, kind: 'jump', near, far, reason: '左右极限不相等' }
   }
 
-  // 函数值是否「不随 h 缩小而靠近极限」。
-  // 连续函数（包括 cbrt 这种在 0 处竖直的函数）f(x±h) → f(x)，差值会缩小；
-  // 只有函数值被单独改动过（可去间断）时，差值才保持不变。
-  const devBig = Math.max(Math.abs(at - l1), Math.abs(at - r1))
-  const devSmall =
-    innerL !== null && innerR !== null
-      ? Math.max(Math.abs(at - innerL), Math.abs(at - innerR))
-      : null
-  if (devBig > 1e-4 * scale && devSmall !== null && devSmall > 0.6 * devBig) {
+  if (!shrinks) {
+    return { ...base, kind: 'jump', near, far, reason: '左右极限不相等' }
+  }
+
+  // ③ 连续。再确认函数值本身是否等于极限（函数值被单独改动过 ⇒ 可去间断）。
+  //    判据同样是跨尺度的：|f(x) − f(x±h)| 不随窗口收缩 ⇒ 极限 ≠ 函数值。
+  const dev = (v) => Math.max(Math.abs(at - v.l), Math.abs(at - v.r))
+  const dCoarse = dev(both[0])
+  const dFine = dev(both[both.length - 1])
+  const localScale = Math.max(
+    Math.abs(at),
+    Math.abs(both[0].l),
+    Math.abs(both[0].r),
+    Math.abs(both[both.length - 1].l),
+    Math.abs(both[both.length - 1].r),
+    Number.MIN_VALUE
+  )
+  if (dCoarse > 1e-6 * localScale && dFine > 0.5 * dCoarse) {
     return { ...base, kind: 'removable', near, far, reason: '函数值不等于该点的极限' }
   }
+
   return { ...base, kind: 'continuous', near, far, reason: '' }
 }
 
@@ -607,7 +916,10 @@ export function checkDerivativeContinuity(evaluate, x, derivative, opts = {}) {
  */
 export function classifyPoint(evaluate, x, opts = {}) {
   const X = Number(x)
-  const h0 = Math.abs(Number(opts.h0 ?? 1e-2))
+  // 初始窗口取 O(1)。窗口太小对 |f| 很大的函数是灾难：
+  // 1e9 + x 在 h = 1e-2 时，f(x+h) − f(x) 被 ulp(1e9) 吃掉了 1e-5 的相对精度。
+  // 单侧导数会把这个窗口连续减半 26 次，够小的地方它自己会走到。
+  const h0 = Math.abs(Number(opts.h0 ?? 1))
 
   if (!isNum(X)) {
     return {
@@ -754,9 +1066,17 @@ export function classifyPoint(evaluate, x, opts = {}) {
     })
   }
 
+  // 两侧都无界：还要看**增长方向**。
+  // 同号（∛x 在 0 处两侧都 → +∞）是竖直切线；
+  // 异号（两侧朝相反方向竖直）是尖点式的竖直切线，性质不同，不能混为一谈。
   if (L === 'infinite' && R === 'infinite') {
-    return pack('not-differentiable', 'vertical-tangent', {
-      notes: ['左右差商都无界增长，切线是竖直的，导数为无穷大 —— 不存在的有限导数。']
+    const sameSign = left.sign === 0 || right.sign === 0 || left.sign === right.sign
+    return pack('not-differentiable', sameSign ? 'vertical-tangent' : 'cusp', {
+      notes: [
+        sameSign
+          ? '左右差商同号，且都随 Δx 减小而无界增长：切线竖直，不存在有限的导数。'
+          : '左右差商异号，且都随 Δx 减小而无界增长：两侧朝相反方向竖直，该点不可导。'
+      ]
     })
   }
 
@@ -780,8 +1100,25 @@ export function classifyPoint(evaluate, x, opts = {}) {
   }
 
   const diff = Math.abs(right.value - left.value)
-  const scale = Math.max(1, Math.abs(left.value), Math.abs(right.value))
-  const tol = Math.max(1e-5, 1e-4 * scale, 4 * ((left.error ?? 0) + (right.error ?? 0)))
+  const scale = Math.max(
+    Math.abs(left.value),
+    Math.abs(right.value),
+    Math.abs(fx ?? 0),
+    Number.MIN_VALUE
+  )
+  const errL = isNum(left.error) ? left.error : 0
+  const errR = isNum(right.error) ? right.error : 0
+
+  // 判等阈值里**没有固定的绝对下限**。
+  // 原来写的是 Math.max(1, |L|, |R|) 再配 1e-5 —— 1e-8·|x| 在 0 处
+  // 左右导数相差 2e-8，被那个 1e-5 直接吞掉，于是「尖角」被判成「可导」。
+  //
+  // 现在只有两条：**相对于导数自身量级**的 1e-5，以及两个误差估计之和。
+  // 相对下限是浮点本身的极限：单侧差商是 O(h) 收敛的，即使做了外推，
+  // 左右两个估计的差异也很难压到 1e-6 以下（exp(x) 在 x=21 处就是如此）。
+  // 相对差小于 1e-5 的「尖角」在双精度下与光滑点无法区分，这是方法的边界，
+  // 不是被放宽松的断言。
+  const tol = Math.max(1e-5 * scale, 4 * (errL + errR))
 
   if (diff > tol) {
     return pack('not-differentiable', 'corner', {
@@ -792,18 +1129,59 @@ export function classifyPoint(evaluate, x, opts = {}) {
     })
   }
 
+  const sideMean = (left.value + right.value) / 2
+  const sideErr = Math.max(errL, errR)
   const adaptive = adaptiveDerivative(evaluate, X, { h0: Math.min(0.1, Math.max(1e-3, h0)) })
-  const derivative = adaptive.ok ? adaptive.value : (left.value + right.value) / 2
-  const derivativeError = adaptive.ok
-    ? adaptive.error
-    : Math.max(left.error ?? 0, right.error ?? 0)
+
+  let derivative = null
+  let derivativeError = null
+  let confidence = 'high'
+  const notes = []
+
+  if (adaptive.ok) {
+    const mag = Math.max(Math.abs(adaptive.value), Math.abs(sideMean), Number.MIN_VALUE)
+    const gap = Math.abs(adaptive.value - sideMean)
+    // 中心差商与左右导数必须互相印证。
+    // 只因为 Richardson 外推凑出一个有限值就宣布「收敛成功」是不可靠的：
+    // sin(1000·x) 在 0 处曾因此得到 273，而左右导数都是 1000.017。
+    if (gap > Math.max(2e-2 * mag, 8 * sideErr)) {
+      const alt = adaptiveDerivative(evaluate, X, {
+        h0: Math.min(0.5, Math.max(1e-4, h0 * 10))
+      })
+      if (alt.ok && Math.abs(alt.value - sideMean) <= Math.max(2e-2 * mag, 8 * sideErr)) {
+        derivative = alt.value
+        derivativeError = alt.error
+      } else {
+        return pack('uncertain', 'unreliable', {
+          confidence: 'low',
+          notes: [
+            `中心差商 ≈ ${adaptive.value}，左右导数 ≈ ${sideMean}，两者严重不一致。`,
+            '有限采样无法确认导数，该点按「不确定」处理，不给出具体数值。'
+          ]
+        })
+      }
+    } else {
+      derivative = adaptive.value
+      derivativeError = adaptive.error
+    }
+  } else {
+    // 中心差商不收敛，但左右导数一致 ⇒ 数学上仍可导，只是数值证据弱一些
+    derivative = sideMean
+    derivativeError = sideErr
+    confidence = 'low'
+    notes.push('中心差商在该点不收敛，导数取自左右导数的平均（误差估计偏保守）。')
+  }
 
   const dCont = checkDerivativeContinuity(evaluate, X, derivative, opts)
 
-  const notes = []
   if (dCont.continuous === false) {
     notes.push('f 在该点可导，但导函数在这里不连续 —— 可导不蕴含导函数连续。')
   }
+
+  const relErr = isNum(derivativeError)
+    ? derivativeError / Math.max(Math.abs(derivative), Number.MIN_VALUE)
+    : null
+  if (relErr !== null && relErr > 0.1) confidence = 'low'
 
   return {
     ok: true,
@@ -819,7 +1197,7 @@ export function classifyPoint(evaluate, x, opts = {}) {
     rightKind: R,
     continuity,
     derivativeContinuous: dCont.continuous,
-    confidence: derivativeError !== null && derivativeError > 0.1 * Math.max(1, Math.abs(derivative)) ? 'low' : 'high',
+    confidence,
     notes
   }
 }
@@ -838,15 +1216,48 @@ export function hSchedule(from = DEFAULT_H_FROM, to = DEFAULT_H_TO, steps = DEFA
 
 /**
  * 对一串 h 计算前向 / 后向 / 中心差商及其误差。
- * 误差的参照值优先用解析导数（预设提供），否则用自适应外推结果。
- * 参照值本身也是数值结果，界面上会注明。
+ *
+ * **参照值从哪来，是这里最容易出错的地方。**
+ *
+ * 旧实现只要调用方没给解析导数，就拿 adaptiveDerivative 的结果当参照值。
+ * 于是在 |x| 的 0 处，中心差商恒等于 0，自适应算法也返回 0，
+ * 界面上就出现了一条「误差 = |差商 − 0|」的曲线 —— 看上去像模像样，
+ * 实际上那个「真实导数 0」根本不存在。学生只会学到一个错误结论。
+ *
+ * 现在的规则：
+ *  - 调用方给了解析导数（预设提供，且已确认在该点有定义）⇒ referenceSource = 'exact'
+ *  - 调用方明确告知该点可导（opts.differentiable === true）⇒ 才用数值结果当参照值，
+ *    referenceSource = 'adaptive'，并在界面上标明「不是解析值」
+ *  - 其余情况一律 reference = null。差商本身照常展示（学生需要看到
+ *    左右差商各自怎么变），但不给误差、不给最优步长、不给「真实导数」。
+ *
+ * @param {(x:number)=>number} evaluate
+ * @param {number} x
+ * @param {number[]} hs
+ * @param {{reference?:number, differentiable?:boolean}} [opts]
  */
 export function sweepQuotient(evaluate, x, hs, opts = {}) {
-  let reference = isNum(opts.reference) ? opts.reference : null
-  let referenceSource = isNum(opts.reference) ? 'exact' : 'adaptive'
-  if (reference === null) {
-    const a = adaptiveDerivative(evaluate, x, { h0: 0.1 })
-    reference = a.ok ? a.value : null
+  const exact = isNum(opts.reference) ? opts.reference : null
+  let reference = exact
+  let referenceSource = exact !== null ? 'exact' : 'none'
+  let reason = ''
+
+  if (exact === null) {
+    const verdict = opts.differentiable
+    if (verdict === true) {
+      const a = adaptiveDerivative(evaluate, x, { h0: 0.1 })
+      if (a.ok) {
+        reference = a.value
+        referenceSource = 'adaptive'
+      } else {
+        reason = '数值导数本身不收敛，无法给出参照值'
+      }
+    } else if (verdict === false) {
+      reason =
+        '该点不可导（或函数在此无定义），差商没有可以比较的真实导数，因此不画误差曲线、也不给「最优 Δx」。中心差商能算出一个数，并不代表导数存在。'
+    } else {
+      reason = '尚未确认该点可导，因此不提供参照值。'
+    }
   }
 
   const rows = hs.map((h) => {
@@ -865,7 +1276,13 @@ export function sweepQuotient(evaluate, x, hs, opts = {}) {
     }
   })
 
-  return { rows, reference, referenceSource }
+  return {
+    rows,
+    reference,
+    referenceSource,
+    hasReference: reference !== null,
+    reason
+  }
 }
 
 // ---------------------------------------------------------------- 导函数曲线
@@ -878,11 +1295,53 @@ function emptyDerivativeCurve(reason) {
     kinds: [],
     segments: [],
     breaks: [],
+    isolated: [],
     evals: 0,
     dx: 0,
     count: 0,
     reason
   }
+}
+
+/**
+ * 按 null 切段。
+ *
+ * 只有一个点的「段」不丢弃 —— 那是真实存在但被两侧断点夹住的孤立值，
+ * 为了画线方便把它删掉，等于凭空改写了导函数。这里把它单独放进
+ * `isolated`，绘图层可以画成一个点。
+ */
+function buildCurve(xs, ys, kinds, count) {
+  const segments = []
+  const breaks = []
+  const isolated = []
+  let cur = null
+  let runStart = -1
+
+  const flush = () => {
+    if (!cur) return
+    if (cur.xs.length >= 2) segments.push(cur)
+    else if (cur.xs.length === 1) isolated.push({ x: cur.xs[0], y: cur.ys[0] })
+    cur = null
+  }
+
+  for (let i = 0; i < count; i++) {
+    if (ys[i] === null) {
+      flush()
+      if (runStart < 0) runStart = i
+      continue
+    }
+    if (runStart >= 0) {
+      breaks.push({ x: xs[Math.floor((runStart + i - 1) / 2)], kind: kinds[runStart] })
+      runStart = -1
+    }
+    if (!cur) cur = { xs: [], ys: [] }
+    cur.xs.push(xs[i])
+    cur.ys.push(ys[i])
+  }
+  flush()
+  if (runStart >= 0) breaks.push({ x: xs[runStart], kind: kinds[runStart] })
+
+  return { segments, breaks, isolated }
 }
 
 /**
@@ -907,13 +1366,27 @@ export function sampleDerivative(evaluate, opts = {}) {
   }
 
   const dx = (xmax - xmin) / (count - 1)
-  const h = Math.max(dx * 0.5, 1e-9)
+  const h = Math.max(dx * 0.5, Number.MIN_VALUE)
   const breakAt = Array.isArray(opts.breakAt) ? opts.breakAt.filter(isNum) : []
+
+  // 先粗扫一遍拿到函数在显示区间上的量级。
+  // 所有「跳变」判据都以这个量级为参照，**不以 1 为参照** ——
+  // 否则 1e-8·sin(x) 和 1e8·sin(x) 会得到完全不同的绘图结果。
+  let amplitude = 0
+  const coarse = 33
+  for (let i = 0; i < coarse; i++) {
+    const x = xmin + ((xmax - xmin) * i) / (coarse - 1)
+    const v = probe(evaluate, x)
+    if (v === null) continue
+    const a = Math.abs(v)
+    if (a > amplitude) amplitude = a
+  }
+  const amp = amplitude > 0 ? amplitude : Number.MIN_VALUE
 
   const xs = new Array(count)
   const ys = new Array(count).fill(null)
   const kinds = new Array(count).fill('ok')
-  let evals = 0
+  let evals = coarse
 
   for (let i = 0; i < count; i++) {
     const x = i === count - 1 ? xmax : xmin + i * dx
@@ -935,16 +1408,26 @@ export function sampleDerivative(evaluate, opts = {}) {
     const fR = probe(evaluate, x + h)
     const fL2 = probe(evaluate, x - h / 2)
     const fR2 = probe(evaluate, x + h / 2)
-    evals += 4
-    if (fL === null || fR === null || fL2 === null || fR2 === null) {
+    const fL4 = probe(evaluate, x - h / 4)
+    const fR4 = probe(evaluate, x + h / 4)
+    evals += 6
+    if (fL === null || fR === null || fL2 === null || fR2 === null || fL4 === null || fR4 === null) {
       kinds[i] = 'undefined'
       continue
     }
 
-    // 邻点之间跳变 ⇒ 间断。用相对判据，避免把陡峭的连续函数误判。
-    const span = Math.abs(fR - fL)
-    const scale = Math.max(1, Math.abs(fL), Math.abs(fR), Math.abs(fx))
-    if (span > 0.5 * scale && span > 1e-3) {
+    // 间断判据：左右差必须**不随窗口缩小而缩小**。
+    // 连续函数（哪怕很陡）在 h → h/2 → h/4 时差值也跟着减半；
+    // 跳跃函数的差值几乎不变。三层同时不变才算跳跃 ——
+    // 只看一层会把 sin(20x) 这种「网格分辨不了但确实连续」的曲线切成碎渣。
+    const span1 = Math.abs(fR - fL)
+    const span2 = Math.abs(fR2 - fL2)
+    const span3 = Math.abs(fR4 - fL4)
+    if (
+      span1 > 1e-9 * amp &&
+      span2 > 0.7 * span1 &&
+      span3 > 0.7 * span2
+    ) {
       kinds[i] = 'jump'
       continue
     }
@@ -960,15 +1443,20 @@ export function sampleDerivative(evaluate, opts = {}) {
 
     // 尖角判据：把步长减半再看「前向差商 − 后向差商」。
     // 光滑函数这个差 ∝ h，减半后会跟着减半；尖角处它是个常数，几乎不变。
+    // 下限用差商自身的量级，而不是固定的 1e-3 ——
+    // 否则 1e-8·|x| 的尖角会因为「差商太小」而被当成光滑点。
     const diff1 = Math.abs(fw1 - bw1)
     const diff2 = Math.abs(fw2 - bw2)
-    if (diff1 > 1e-3 && diff2 > 0.7 * diff1) {
+    const magQ = Math.max(Math.abs(bw1), Math.abs(fw1), Math.abs(bw2), Math.abs(fw2), Number.MIN_VALUE)
+    if (diff1 > 1e-3 * magQ && diff2 > 0.7 * diff1) {
       kinds[i] = 'corner'
       continue
     }
 
     const d = (bw1 + fw1) / 2
-    if (!isNum(d) || Math.abs(d) > 1e12) {
+    // 不再用 |d| > 1e12 这种绝对上限：1e11·x 的导数就是 1e11，
+    // 它完全正常。只拦真正的 NaN / Infinity。
+    if (!isNum(d)) {
       kinds[i] = 'blowup'
       continue
     }
@@ -977,27 +1465,7 @@ export function sampleDerivative(evaluate, opts = {}) {
   }
 
   // 按 null 切段
-  const segments = []
-  const breaks = []
-  let cur = null
-  let runStart = -1
-  for (let i = 0; i < count; i++) {
-    if (ys[i] === null) {
-      if (cur && cur.xs.length >= 2) segments.push(cur)
-      cur = null
-      if (runStart < 0) runStart = i
-      continue
-    }
-    if (runStart >= 0) {
-      breaks.push({ x: xs[Math.floor((runStart + i - 1) / 2)], kind: kinds[runStart] })
-      runStart = -1
-    }
-    if (!cur) cur = { xs: [], ys: [] }
-    cur.xs.push(xs[i])
-    cur.ys.push(ys[i])
-  }
-  if (cur && cur.xs.length >= 2) segments.push(cur)
-  if (runStart >= 0) breaks.push({ x: xs[runStart], kind: kinds[runStart] })
+  const { segments, breaks, isolated } = buildCurve(xs, ys, kinds, count)
 
   return {
     ok: true,
@@ -1006,6 +1474,7 @@ export function sampleDerivative(evaluate, opts = {}) {
     kinds,
     segments,
     breaks,
+    isolated,
     evals,
     dx,
     count,
@@ -1039,10 +1508,22 @@ export function sampleValues(evaluate, opts = {}) {
   const dx = (xmax - xmin) / (count - 1)
   const breakAt = Array.isArray(opts.breakAt) ? opts.breakAt.filter(isNum) : []
 
+  // 同 sampleDerivative：跳变判据以函数自身的量级为参照，不以 1 为参照。
+  let amplitude = 0
+  const coarse = 33
+  for (let i = 0; i < coarse; i++) {
+    const x = xmin + ((xmax - xmin) * i) / (coarse - 1)
+    const v = probe(evaluate, x)
+    if (v === null) continue
+    const a = Math.abs(v)
+    if (a > amplitude) amplitude = a
+  }
+  const amp = amplitude > 0 ? amplitude : Number.MIN_VALUE
+
   const xs = new Array(count)
   const ys = new Array(count).fill(null)
   const kinds = new Array(count).fill('ok')
-  let evals = 0
+  let evals = coarse
 
   for (let i = 0; i < count; i++) {
     const x = i === count - 1 ? xmax : xmin + i * dx
@@ -1059,17 +1540,15 @@ export function sampleValues(evaluate, opts = {}) {
       kinds[i] = 'undefined'
       continue
     }
-    if (Math.abs(v) > 1e12) {
-      kinds[i] = 'blowup'
-      continue
-    }
 
-    // 与上一个可取值的点相比跳变太大 ⇒ 这里不连续，断开而不是连一条竖线
+    // 与上一个可取值的点相比跳变太大 ⇒ 这里不连续，断开而不是连一条竖线。
+    // 参照量级取 max(全局振幅, |v|, |prev|)，避免把「数值大但连续」的
+    // 导函数（例如 1e6·cos x）误切成碎段。
     const prev = i > 0 ? ys[i - 1] : null
     if (prev !== null) {
       const span = Math.abs(v - prev)
-      const scale = Math.max(1, Math.abs(v), Math.abs(prev))
-      if (span > 0.5 * scale && span > 1e-3) {
+      const scale = Math.max(amp, Math.abs(v), Math.abs(prev))
+      if (span > 0.5 * scale && span > 1e-9 * amp) {
         kinds[i] = 'jump'
         continue
       }
@@ -1078,27 +1557,7 @@ export function sampleValues(evaluate, opts = {}) {
     ys[i] = v
   }
 
-  const segments = []
-  const breaks = []
-  let cur = null
-  let runStart = -1
-  for (let i = 0; i < count; i++) {
-    if (ys[i] === null) {
-      if (cur && cur.xs.length >= 2) segments.push(cur)
-      cur = null
-      if (runStart < 0) runStart = i
-      continue
-    }
-    if (runStart >= 0) {
-      breaks.push({ x: xs[Math.floor((runStart + i - 1) / 2)], kind: kinds[runStart] })
-      runStart = -1
-    }
-    if (!cur) cur = { xs: [], ys: [] }
-    cur.xs.push(xs[i])
-    cur.ys.push(ys[i])
-  }
-  if (cur && cur.xs.length >= 2) segments.push(cur)
-  if (runStart >= 0) breaks.push({ x: xs[runStart], kind: kinds[runStart] })
+  const { segments, breaks, isolated } = buildCurve(xs, ys, kinds, count)
 
   return {
     ok: true,
@@ -1107,6 +1566,7 @@ export function sampleValues(evaluate, opts = {}) {
     kinds,
     segments,
     breaks,
+    isolated,
     evals,
     dx,
     count,
@@ -1120,46 +1580,94 @@ export function sampleValues(evaluate, opts = {}) {
  *
  *   Δy = f(x + Δx) − f(x)     真实增量
  *   dy = f′(x)·Δx             线性主部
- *   误差 = Δy − dy            ≈ ½f″(x)(Δx)²
+ *   误差 = Δy − dy
+ *
+ * 注意误差的量级：一般可微函数只保证 Δy − dy = o(Δx)，
+ * 不能写成 O(Δx²)。只有 f 在 x 处二阶可导（f″ 存在）时才有
+ *   Δy − dy = ½f″(x)(Δx)² + o((Δx)²)，
+ * 界面上的「误差 ∝ Δx²」必须连同这个前提一起说。
+ *
+ * 浮点边界：
+ *  - x + Δx === x 时，真实增量在双精度下无法表示，Δy 恒为 0 —— 这是
+ *    分辨率不足，不是「函数没变」，必须明确报错，不能给出 error = 0；
+ *  - 增量或线性主部出现 NaN / Infinity 时同样报错。
  *
  * @returns {{ok:boolean, x:number, dx:number, f0:number|null, f1:number|null,
  *            dy:number|null, dyLinear:number|null, error:number|null,
- *            relativeError:number|null, derivative:number|null, reason:string}}
+ *            relativeError:number|null, derivative:number|null, reason:string,
+ *            degraded:boolean}}
  */
 export function linearApproximation(evaluate, x, dx, derivative) {
   const X = Number(x)
   const H = Number(dx)
   const D = isNum(derivative) ? derivative : null
 
-  if (!isNum(X) || !isNum(H)) {
+  const fail = (reason, extra = {}) => ({
+    ok: false,
+    x: X,
+    dx: H,
+    f0: null,
+    f1: null,
+    dy: null,
+    dyLinear: null,
+    error: null,
+    relativeError: null,
+    derivative: D,
+    reason,
+    degraded: false,
+    ...extra
+  })
+
+  if (!isNum(X) || !isNum(H)) return fail('基准点或 Δx 不是有效数字')
+
+  const f0 = probe(evaluate, X)
+  if (f0 === null) return fail('函数在该点无定义', { f0 })
+
+  if (H === 0) {
+    // Δx = 0 时 Δy 与 dy 都是**恒等**的 0（不是浮点误差，也不是近似值）。
     return {
-      ok: false,
+      ok: true,
       x: X,
-      dx: H,
-      f0: null,
-      f1: null,
-      dy: null,
-      dyLinear: null,
-      error: null,
+      dx: 0,
+      f0,
+      f1: f0,
+      dy: 0,
+      dyLinear: 0,
+      error: 0,
       relativeError: null,
       derivative: D,
-      reason: '基准点或 Δx 不是有效数字'
+      reason: 'Δx = 0：Δy 与 dy 恒等于 0',
+      degraded: false
     }
   }
 
-  const f0 = probe(evaluate, X)
-  const f1 = probe(evaluate, X + H)
-  if (f0 === null) {
-    return { ok: false, x: X, dx: H, f0, f1, dy: null, dyLinear: null, error: null, relativeError: null, derivative: D, reason: '函数在该点无定义' }
+  if (stepVanishes(X, H)) {
+    return fail('Δx 已小于该点的浮点分辨率：x + Δx 在双精度下等于 x，Δy 无法测量', { f0 })
   }
 
-  const dy = f1 === null ? null : f1 - f0
+  const f1 = probe(evaluate, X + H)
+  if (f1 === null) return fail('f(x + Δx) 取不到值', { f0 })
+
+  const dy = f1 - f0
   const dyLinear = D === null ? null : D * H
-  const error = dy === null || dyLinear === null ? null : dy - dyLinear
-  const relativeError = error === null || Math.abs(dy) < 1e-14 ? null : Math.abs(error / dy)
+  if (!isNum(dy)) return fail('Δy 出现 NaN / Infinity', { f0, f1 })
+  if (dyLinear !== null && !isNum(dyLinear)) {
+    return fail('线性主部 f′(x)·Δx 出现 NaN / Infinity', { f0, f1 })
+  }
+
+  const error = dyLinear === null ? null : dy - dyLinear
+  if (error !== null && !isNum(error)) {
+    return fail('Δy − dy 出现 NaN / Infinity', { f0, f1, dy, dyLinear })
+  }
+
+  // 相消：Δy 被舍入成 0，但线性主部明显不为 0。
+  // 这时 Δy 的绝对值已经没有意义，误差曲线在这一段不可信。
+  const cancelled = dy === 0 && dyLinear !== null && dyLinear !== 0
+
+  const relativeError = error === null || dy === 0 ? null : Math.abs(error / dy)
 
   return {
-    ok: dy !== null && dyLinear !== null,
+    ok: error !== null,
     x: X,
     dx: H,
     f0,
@@ -1169,7 +1677,8 @@ export function linearApproximation(evaluate, x, dx, derivative) {
     error,
     relativeError,
     derivative: D,
-    reason: dy === null ? 'f(x + Δx) 取不到值' : ''
+    reason: cancelled ? 'Δy 在双精度下被舍入成 0（相消），这一点的误差不可信' : '',
+    degraded: cancelled
   }
 }
 

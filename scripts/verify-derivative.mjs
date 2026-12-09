@@ -244,8 +244,110 @@ await page.waitForTimeout(1000)
 s = await readState()
 expect(/x₀ = 1/.test(s.range), `恢复默认设置回到 x₀=1（${s.range}）`)
 
-// ============================================================ 8 移动端
-note('\n【8】移动端')
+// ============================================================ 8 预设身份与切点分离
+note('\n【8】振荡预设：补定义 → 移动切点 → 刷新')
+await pickPreset('x²·sin(1/x)')
+s = await readState()
+expect(s.chip === '无定义', `未补定义时原点无定义（${s.chip}）`)
+await page.locator('.patch__btn').first().click()
+await page.waitForTimeout(900)
+s = await readState()
+expect(s.chip === '可导', `补定义后判为可导（${s.chip}）`)
+
+// 解析结论必须与数值读数分开展示
+const known = await page.evaluate(() => {
+  const box = document.querySelector('.known')
+  return {
+    exists: !!box,
+    title: box?.querySelector('.known__title')?.textContent?.trim() ?? '',
+    facts: [...(box?.querySelectorAll('.known__list li') ?? [])].map((li) => li.textContent.trim())
+  }
+})
+expect(known.exists, '出现「解析结论」区块')
+expect(/严格结果|不是数值估计/.test(known.title), `标题写明这是手推结论（${known.title}）`)
+expect(known.facts.length >= 3, `列出至少 3 条严格结论（${known.facts.length}）`)
+expect(
+  known.facts.some((t) => t.includes('只作用于')),
+  '说明补定义只作用于指定点'
+)
+
+// 移动切点：用基准点滑块
+await page.evaluate(() => {
+  const el = document.querySelector('.slider__range')
+  el.value = '0.25'
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+})
+await page.waitForTimeout(900)
+s = await readState()
+expect(/x₀ = 0\.25/.test(s.range), `切点已移到 0.25（${s.range}）`)
+
+const afterMove = await page.evaluate(() => ({
+  activePreset: document.querySelector('.preset.is-active .preset__name')?.textContent?.trim() ?? '',
+  note: document.querySelector('.preset__note')?.textContent?.trim() ?? '',
+  patchOn: !!document.querySelector('.patch__btn.is-on')
+}))
+expect(
+  afterMove.activePreset === 'x²·sin(1/x)',
+  `移动切点后预设身份仍在（${afterMove.activePreset || '（无）'}）`
+)
+expect(afterMove.patchOn, '移动切点后补定义开关仍然打开')
+expect(/预设身份仍然保留/.test(afterMove.note), `面板提示预设身份保留（${afterMove.note.slice(0, 40)}）`)
+
+// 刷新：补定义、预设身份、切点位置三者都必须保留
+await page.reload({ waitUntil: 'load' })
+await page.waitForTimeout(1800)
+const afterReload = await page.evaluate(() => ({
+  activePreset: document.querySelector('.preset.is-active .preset__name')?.textContent?.trim() ?? '',
+  patchOn: !!document.querySelector('.patch__btn.is-on'),
+  patchLabel: document.querySelector('.patch__btn')?.textContent?.trim() ?? '',
+  range: document.querySelector('.stage__range')?.textContent?.trim() ?? '',
+  known: !!document.querySelector('.known'),
+  saved: localStorage.getItem('calculus-lab:derivative:v1') ?? ''
+}))
+note(`  刷新后：${afterReload.range} ｜ 预设=${afterReload.activePreset} ｜ 补定义=${afterReload.patchLabel}`)
+expect(afterReload.activePreset === 'x²·sin(1/x)', '刷新后预设身份保留')
+expect(afterReload.patchOn, '刷新后补定义仍然打开')
+expect(/x₀ = 0\.25/.test(afterReload.range), `刷新后切点位置保留（${afterReload.range}）`)
+expect(afterReload.known, '刷新后解析结论区块仍在')
+expect(/"preset":"osc-square"/.test(afterReload.saved), '存档里记录了预设身份')
+
+// 把「解析结论」滚进视野再截图，否则它落在面板下方看不见
+await page.locator('.known').first().scrollIntoViewIfNeeded()
+await page.waitForTimeout(500)
+await page.screenshot({ path: `${OUT}/35-derivative-preset-identity.png` })
+
+// ============================================================ 9 不可导点不画误差曲线
+note('\n【9】不可导点不提供参照值')
+await pickPreset('绝对值 |x|')
+await page.waitForTimeout(1400)
+const sweepInfo = await page.evaluate(() => {
+  const chart = document.querySelector('.chart')
+  if (!chart) return null
+  return {
+    paths: [...chart.querySelectorAll('svg path')].filter(
+      (p) => (p.getAttribute('d') || '').length > 10
+    ).length,
+    svgCount: chart.querySelectorAll('svg').length,
+    empty: chart.querySelector('.empty')?.textContent?.trim() ?? '',
+    warn: document.querySelector('.scope-note--warn')?.textContent?.trim() ?? ''
+  }
+})
+if (sweepInfo) {
+  note(`  误差图路径=${sweepInfo.paths} ｜ 坐标系=${sweepInfo.svgCount} ｜ 空态=${sweepInfo.empty.slice(0, 60)}`)
+  expect(sweepInfo.paths === 0, `|x| 在 0 处不画误差曲线（实际 ${sweepInfo.paths} 条）`)
+  expect(sweepInfo.svgCount === 0, `没有参照值时连空坐标系都不留（${sweepInfo.svgCount} 个 svg）`)
+  expect(
+    /不可导|没有可用来比对/.test(sweepInfo.empty),
+    `给出「没有参照值」的说明（${sweepInfo.empty.slice(0, 50)}）`
+  )
+  expect(/中心差商/.test(sweepInfo.warn), '解释「中心差商存在不代表导数存在」')
+} else {
+  expect(false, '找到误差图容器')
+}
+await page.screenshot({ path: `${OUT}/36-derivative-no-reference.png` })
+
+// ============================================================ 10 移动端
+note('\n【10】移动端')
 await page.setViewportSize({ width: 390, height: 844 })
 await page.waitForTimeout(1200)
 await page.screenshot({ path: `${OUT}/32-derivative-mobile.png` })
@@ -255,8 +357,8 @@ const overflow = await page.evaluate(
 expect(overflow <= 1, `无横向溢出（${overflow}px）`)
 await page.setViewportSize({ width: 1440, height: 900 })
 
-// ============================================================ 9 已有实验回归
-note('\n【9】已有三个实验回归')
+// ============================================================ 11 已有实验回归
+note('\n【11】已有三个实验回归')
 for (const [slug, name] of [
   ['function-plotter', '动态函数绘制'],
   ['riemann', '黎曼和与定积分'],
@@ -272,8 +374,8 @@ for (const [slug, name] of [
 }
 await page.screenshot({ path: `${OUT}/33-regression-accumulation.png` })
 
-// ============================================================ 10 课程地图
-note('\n【10】课程地图与注册表')
+// ============================================================ 12 课程地图
+note('\n【12】课程地图与注册表')
 await page.goto(`${BASE}#/`, { waitUntil: 'load' })
 await page.waitForTimeout(900)
 const nav = await page.evaluate(() => {

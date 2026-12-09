@@ -9,7 +9,9 @@ const props = defineProps({
   rows: { type: Array, default: () => [] },
   currentH: { type: Number, default: 1 },
   reference: { type: Number, default: null },
-  referenceSource: { type: String, default: '' }
+  referenceSource: { type: String, default: '' },
+  reason: { type: String, default: '' },
+  reason: { type: String, default: '' }
 })
 
 const W = 286
@@ -128,7 +130,14 @@ const noCurve = computed(
 
 <template>
   <div class="chart">
-    <svg :viewBox="`0 0 ${W} ${H}`" role="img" aria-label="差商误差随 Δx 变化图">
+    <!-- 没有参照值时一条曲线都画不出来，这时不要留一个空坐标系 ——
+         空图会被误读成「误差为零」，比不画更糟。 -->
+    <svg
+      v-if="!noCurve"
+      :viewBox="`0 0 ${W} ${H}`"
+      role="img"
+      aria-label="差商误差随 Δx 变化图"
+    >
       <line
         v-for="(t, i) in xTicks"
         :key="`gx${i}`"
@@ -199,7 +208,7 @@ const noCurve = computed(
       </text>
     </svg>
 
-    <div class="legend">
+    <div v-if="!noCurve" class="legend">
       <span v-for="s in series" :key="s.key" class="legend__item">
         <i :style="{ background: s.color }" />
         {{ s.label }}
@@ -208,7 +217,7 @@ const noCurve = computed(
 
     <p v-if="!points.length" class="empty">暂无数据</p>
     <p v-else-if="noCurve" class="empty">
-      该点没有可用来比对的导数参考值（例如函数在此不可导），因此无法画误差曲线。
+      {{ reason || '该点没有可用来比对的导数参考值（例如函数在此不可导），因此无法画误差曲线。' }}
     </p>
     <p v-else class="ref">
       参考值 {{ reference }}<template v-if="referenceSource === 'exact'">（解析导数）</template>

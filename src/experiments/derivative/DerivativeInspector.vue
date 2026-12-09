@@ -34,6 +34,8 @@ const {
   statusText,
   reasonText,
   activePresetId,
+  currentPreset,
+  atPresetPoint,
   canPatch,
   setExpr,
   setX0,
@@ -531,7 +533,8 @@ const hasPatchHint = computed(
       </figure>
 
       <p class="scope-note">
-        误差量级约 ½f″(x₀)(Δx)²。把 Δx 缩小 10 倍，误差大约缩小 100 倍 ——
+        一般可微函数只保证 Δy − dy = o(Δx)。若 f 在 x₀ 处二阶可导，
+        误差才是 ½f″(ξ)(Δx)² 的量级：Δx 缩小 10 倍，误差约缩小 100 倍 ——
         这就是「可微 ⇒ 局部线性」的定量含义。
       </p>
 
@@ -547,11 +550,16 @@ const hasPatchHint = computed(
         :current-h="h"
         :reference="sweep.reference"
         :reference-source="sweep.referenceSource"
+        :reason="sweep.reason"
       />
       <p class="scope-note">
         Δx 大时是截断误差（前向 O(Δx)，中心 O(Δx²)）；Δx 小到 1e-9 以下时，
-        两个几乎相等的函数值相减产生相消误差，误差反而上升。
-        图中竖虚线是当前的 Δx。
+        两个几乎相等的函数值相减产生相消误差，误差反而上升。图中竖虚线是当前的 Δx。
+      </p>
+      <p v-if="!sweep.hasReference" class="scope-note scope-note--warn">
+        没有参照值，所以这里不画误差曲线、也不给「最优 Δx」。
+        中心差商能算出一个数，<strong>不代表导数存在</strong> —— 例如 |x| 在 0 处中心差商恒为 0，
+        但那里根本不可导。左右差商的读数在上面的「基准点与邻点」里。
       </p>
     </CollapseSection>
 
@@ -570,9 +578,21 @@ const hasPatchHint = computed(
           <span class="preset__tag">{{ p.tag }}</span>
         </button>
       </div>
-      <p v-if="props.api.currentPreset.value" class="preset__goal">
-        {{ props.api.currentPreset.value.goal }}
+      <p v-if="currentPreset" class="preset__goal">
+        {{ currentPreset.goal }}
       </p>
+      <p v-if="currentPreset && !atPresetPoint" class="preset__note">
+        切点已移到 x = {{ formatNumber(x0) }}，预设身份仍然保留（解析导数、断点与补定义都还在）。
+      </p>
+      <div v-if="currentPreset?.known" class="known">
+        <p class="known__title">解析结论（手推的严格结果，不是数值估计）</p>
+        <ul class="known__list">
+          <li v-for="(f, i) in currentPreset.known.facts" :key="i">{{ f }}</li>
+        </ul>
+        <figure v-if="currentPreset.known.derivativeAtPatchTex" class="formula formula--sm">
+          <MathTex :tex="currentPreset.known.derivativeAtPatchTex" />
+        </figure>
+      </div>
       <button class="btn btn--sm btn--ghost reset-btn" type="button" @click="resetAll()">
         <Icon name="restart" :size="12" /> 恢复默认设置
       </button>
@@ -1031,6 +1051,44 @@ const hasPatchHint = computed(
   border-radius: 3px;
   background: var(--paper-3);
   color: var(--ink-400);
+}
+
+.preset__note {
+  margin: 4px 0 0;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--c-text-3, #7a8798);
+}
+
+.known {
+  margin: 6px 0 0;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--c-surface-2, #f4f7fb);
+  border: 1px solid var(--c-border, #dde5ef);
+}
+
+.known__title {
+  margin: 0 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--c-text-2, #46536a);
+}
+
+.known__list {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--c-text-2, #46536a);
+}
+
+.known__list li + li {
+  margin-top: 2px;
+}
+
+.scope-note--warn {
+  color: var(--c-warn, #b06a00);
 }
 
 .preset__goal {

@@ -348,10 +348,20 @@ test('导数-44 前向差商误差大致按 O(h) 下降', () => {
   near(rows[0].errorForward / rows[1].errorForward, 10, 1e-6)
 })
 
-test('导数-45 没有解析参照值时，sweep 标注参照来源为 adaptive', () => {
-  const { referenceSource, reference } = sweepQuotient(Math.sin, 0.7, [0.1])
-  assert.equal(referenceSource, 'adaptive')
-  near(reference, Math.cos(0.7), 1e-9)
+test('导数-45 没有解析参照值、也没确认可导时，sweep 不编造参照值', () => {
+  // 契约在 v0.3.1 收紧：参照值只能来自「预设提供的解析导数」，
+  // 或者调用方**明确告知该点可导**之后的数值结果。
+  // 旧实现无条件用自适应差分当参照值，于是 |x| 在 0 处会得到
+  // 「真实导数 = 0」这种根本不存在的结论，并画出一条假误差曲线。
+  const r = sweepQuotient(Math.sin, 0.7, [0.1])
+  assert.equal(r.referenceSource, 'none')
+  assert.equal(r.reference, null)
+  assert.equal(r.hasReference, false)
+  assert.ok(r.reason.length > 0, '必须说明「为什么没有参照值」')
+  // 差商本身照常给出，只是不给误差列
+  near(r.rows[0].central, Math.cos(0.7), 1e-2)
+  assert.equal(r.rows[0].errorCentral, null)
+  assert.equal(r.rows[0].errorForward, null)
 })
 
 /* ================================================================== */
@@ -562,4 +572,410 @@ test('导数-67 画符号导数曲线必须直接求值，不能再差分一次'
   const rightBig = right.ys.filter((v) => v !== null && Math.abs(v) > 0.5).length
   assert.equal(wrongBig, 0, '对分段常值再差分会得到 0（这正是当初画错的原因）')
   assert.ok(rightBig > 10, '直接求值应给出 ±1')
+})
+
+/* ================================================================== */
+/* 八、v0.3.1 回归：绝对大小阈值                                      */
+/* ================================================================== */
+
+test('导数-68 常数函数 1e9 在 0 处连续，且导数为 0', () => {
+  const f = () => 1e9
+  const c = inspectContinuity(f, 0)
+  assert.equal(c.kind, 'continuous', '1e9 的常数函数当然是连续的')
+  const p = classifyPoint(f, 0)
+  assert.equal(p.status, 'differentiable')
+  assert.equal(p.derivative, 0)
+})
+
+test('导数-69 1e9 + x 在 0 处导数为 1（不能被 |f| 的大小干扰）', () => {
+  const f = (x) => 1e9 + x
+  assert.equal(inspectContinuity(f, 0).kind, 'continuous')
+  const c = classifyPoint(f, 0)
+  assert.equal(c.status, 'differentiable')
+  near(c.derivative, 1, 1e-6)
+})
+
+test('导数-70 1e11·x 在 0 处导数为 1e11（大导数不是「无界」）', () => {
+  const c = classifyPoint((x) => 1e11 * x, 0)
+  assert.equal(c.status, 'differentiable')
+  near(c.derivative, 1e11, 1e-9)
+  assert.equal(c.leftKind, 'ok')
+  assert.equal(c.rightKind, 'ok')
+})
+
+test('导数-71 exp(x) 在 x = 21 处连续且导数为 e²¹', () => {
+  const f = Math.exp
+  assert.equal(inspectContinuity(f, 21).kind, 'continuous', 'f ≈ 1.3e9 不代表无穷间断')
+  const c = classifyPoint(f, 21)
+  assert.equal(c.status, 'differentiable')
+  near(c.derivative, Math.exp(21), 1e-8)
+})
+
+test('导数-72 无界判定只看跨尺度趋势：常值大函数不得判无穷间断', () => {
+  const c = inspectContinuity(() => 1e9, 0)
+  assert.equal(c.kind, 'continuous')
+  assert.notEqual(c.kind, 'infinite')
+  // 真正的无穷间断仍然要判出来
+  assert.equal(inspectContinuity((x) => 1 / (x * x), 0).kind, 'infinite')
+})
+
+/* ================================================================== */
+/* 九、v0.3.1 回归：小幅度不可导函数                                  */
+/* ================================================================== */
+
+test('导数-73 1e-5·|x| 在 0 处不可导', () => {
+  const c = classifyPoint((x) => 1e-5 * Math.abs(x), 0)
+  assert.equal(c.status, 'not-differentiable')
+  assert.equal(c.reason, 'corner')
+})
+
+test('导数-74 1e-8·|x| 在 0 处不可导', () => {
+  const c = classifyPoint((x) => 1e-8 * Math.abs(x), 0)
+  assert.equal(c.status, 'not-differentiable')
+  assert.equal(c.reason, 'corner')
+})
+
+test('导数-75 |x| 的非零缩放不改变可导性', () => {
+  for (const k of [1e-8, 1e-6, 1e-3, 1, 1e3, 1e6]) {
+    const c = classifyPoint((x) => k * Math.abs(x), 0)
+    assert.equal(c.status, 'not-differentiable', `缩放 ${k} 后仍应在 0 处不可导`)
+    assert.equal(c.reason, 'corner', `缩放 ${k} 后应判为尖角`)
+    // 左右导数必须是 ±k
+    near(c.left, -k, 1e-6, `缩放 ${k} 的左导数`)
+    near(c.right, k, 1e-6, `缩放 ${k} 的右导数`)
+  }
+})
+
+/* ================================================================== */
+/* 十、v0.3.1 回归：高频正弦与中心/单侧一致性                          */
+/* ================================================================== */
+
+test('导数-76 sin(1000x) 在 0 处导数为 1000（曾经给出 273）', () => {
+  const c = classifyPoint((x) => Math.sin(1000 * x), 0)
+  assert.equal(c.status, 'differentiable')
+  near(c.derivative, 1000, 1e-6)
+  near(c.left, 1000, 1e-6)
+  near(c.right, 1000, 1e-6)
+})
+
+test('导数-77 不同频率的 sin(kx) 在 0 处导数都等于 k', () => {
+  for (const k of [1, 10, 100, 500, 1000, 5000]) {
+    const c = classifyPoint((x) => Math.sin(k * x), 0)
+    assert.equal(c.status, 'differentiable', `k=${k} 应可导`)
+    near(c.derivative, k, 1e-6, `k=${k}`)
+  }
+})
+
+test('导数-78 自适应导数不得只因外推得到有限值就宣称收敛', () => {
+  const a = adaptiveDerivative((x) => Math.sin(1000 * x), 0)
+  assert.equal(a.ok, true)
+  near(a.value, 1000, 1e-6)
+  // 收敛结果必须附一个可解释的误差估计
+  assert.ok(Number.isFinite(a.error))
+})
+
+/* ================================================================== */
+/* 十一、v0.3.1 回归：定义域边界附近的点                               */
+/* ================================================================== */
+
+test('导数-79 log(x) 在 x = 1e-5 处可导，导数为 1e5', () => {
+  const c = classifyPoint(Math.log, 1e-5)
+  assert.equal(c.status, 'differentiable', '初始窗口跨过边界不等于该点就是端点')
+  near(c.derivative, 1e5, 1e-5)
+})
+
+test('导数-80 sqrt(x) 在 x = 1e-8 处可导，导数为 5000', () => {
+  const c = classifyPoint(Math.sqrt, 1e-8)
+  assert.equal(c.status, 'differentiable')
+  near(c.derivative, 5000, 1e-5)
+})
+
+test('导数-81 sqrt(x) 在 0 处仍然是定义域端点，不因窗口收缩而改变', () => {
+  const c = inspectContinuity(Math.sqrt, 0)
+  assert.equal(c.kind, 'boundary')
+  assert.equal(c.definedSide, 'right')
+})
+
+test('导数-82 log(x) 在 0 处仍然是定义域边界，不是「垂直切线」', () => {
+  const c = classifyPoint(Math.log, 0)
+  assert.equal(c.status, 'undefined')
+  assert.equal(c.reason, 'domain-boundary')
+})
+
+/* ================================================================== */
+/* 十二、v0.3.1 回归：陡峭但连续的函数                                 */
+/* ================================================================== */
+
+test('导数-83 tanh(1e6·x) 在 0 处不得被判成跳跃间断', () => {
+  const f = (x) => Math.tanh(1e6 * x)
+  const c = inspectContinuity(f, 0)
+  assert.notEqual(c.kind, 'jump', '极陡的连续过渡不是跳跃间断')
+  assert.equal(c.kind, 'continuous')
+})
+
+test('导数-84 tanh(1e6·x) 在 0 处可导，导数为 1e6（或明确判为不确定）', () => {
+  const f = (x) => Math.tanh(1e6 * x)
+  const c = classifyPoint(f, 0)
+  // 允许「不确定」，但绝不允许给出错误的确定性结论
+  assert.notEqual(c.reason, 'discontinuous')
+  if (c.status === 'differentiable') {
+    near(c.derivative, 1e6, 1e-4)
+  } else {
+    assert.equal(c.status, 'uncertain')
+  }
+})
+
+/* ================================================================== */
+/* 十三、v0.3.1 回归：浮点边界                                         */
+/* ================================================================== */
+
+test('导数-85 x + Δx === x 时差商必须失败，不得返回斜率 0', () => {
+  const x = 1e17
+  const f = (t) => t * t
+  for (const side of ['left', 'right', 'central']) {
+    const r = differenceQuotient(f, x, 1, { side })
+    assert.equal(r.ok, false, `${side} 方向不得成功`)
+    assert.equal(r.quotient, null)
+    assert.ok(/浮点分辨率/.test(r.reason), `原因应说明浮点分辨率，实际：${r.reason}`)
+  }
+})
+
+test('导数-86 函数值溢出成 Infinity 时差商返回明确异常', () => {
+  const r = differenceQuotient((x) => (x === 0 ? Number.POSITIVE_INFINITY : x), 0, 1e-3, {
+    side: 'central'
+  })
+  assert.equal(r.ok, false)
+  assert.equal(r.quotient, null)
+  assert.ok(r.reason.length > 0)
+})
+
+test('导数-87 adaptiveDerivative 在函数无定义的点不得返回正常导数', () => {
+  for (const [name, f, x] of [
+    ['1/x 于 0', (t) => 1 / t, 0],
+    ['x² 于 0（可去洞）', (t) => (t === 0 ? Number.NaN : t * t), 0],
+    ['sqrt 于 −1', Math.sqrt, -1]
+  ]) {
+    const a = adaptiveDerivative(f, x)
+    assert.equal(a.ok, false, `${name} 不得给出导数`)
+    assert.equal(a.value, null, `${name} 不得给出数值`)
+  }
+})
+
+test('导数-88 linearApproximation 在 x + Δx === x 时明确失败', () => {
+  const x = 1e17
+  const r = linearApproximation((t) => t * t, x, 1, 2 * x)
+  assert.equal(r.ok, false)
+  assert.equal(r.dy, null)
+  assert.equal(r.error, null)
+  assert.ok(/浮点分辨率/.test(r.reason), `原因应说明浮点分辨率，实际：${r.reason}`)
+})
+
+test('导数-89 linearApproximation 在 Δy 被舍入成 0 时标注 degraded', () => {
+  // f 的量级是 1e16，ulp 约 2；Δx = 1e-9 时真实增量只有 1e-18，
+  // 在双精度下完全被吃掉，f(x+Δx) 与 f(x) 逐位相同 ⇒ Δy = 0。
+  // 而线性主部 f′(x)·Δx = 1e6·1e-9 = 1e-3 明显不为 0。
+  // 这时 Δy 的绝对值已经没有意义，必须标注出来，不能当成「误差 = −1e-3」。
+  const f = (t) => 1e16 + t * t
+  const r = linearApproximation(f, 0, 1e-9, 1e6)
+  assert.equal(r.ok, true)
+  assert.equal(r.dy, 0, '增量在双精度下被舍入成 0')
+  assert.notEqual(r.dyLinear, 0)
+  assert.equal(r.degraded, true, 'Δy 被舍入成 0 时必须标注')
+  assert.ok(/舍入|相消/.test(r.reason), `原因应说明相消，实际：${r.reason}`)
+})
+
+/* ================================================================== */
+/* 十四、v0.3.1 回归：振荡预设与补定义                                */
+/* ================================================================== */
+
+const oscSquare = (x) => (x === 0 ? 0 : x * x * Math.sin(1 / x))
+const oscLinear = (x) => (x === 0 ? 0 : x * Math.sin(1 / x))
+
+test('导数-90 x²·sin(1/x) 补定义后 f′(0) = 0（不再满足于「小于 0.02」）', () => {
+  const c = classifyPoint(oscSquare, 0)
+  assert.equal(c.status, 'differentiable')
+  near(c.derivative, 0, 1e-6, 'f′(0) 必须真的接近 0')
+  assert.equal(c.leftKind, 'ok')
+  assert.equal(c.rightKind, 'ok')
+})
+
+test('导数-91 x²·sin(1/x) 的导函数在 0 处不连续', () => {
+  const c = classifyPoint(oscSquare, 0)
+  assert.equal(c.derivativeContinuous, false)
+})
+
+test('导数-92 x·sin(1/x) 补定义后差商振荡，仍然不可导', () => {
+  const c = classifyPoint(oscLinear, 0)
+  assert.equal(c.status, 'not-differentiable')
+  assert.equal(c.reason, 'oscillatory')
+})
+
+test('导数-93 振荡预设的严格结论字段必须齐全且自洽', () => {
+  const p = presets.find((v) => v.id === 'osc-square')
+  assert.ok(p, '必须存在 osc-square 预设')
+  assert.ok(p.known, '必须提供手推的严格结论')
+  assert.equal(p.known.derivativeAtPatch, 0)
+  assert.equal(p.known.derivativeContinuous, false)
+  assert.equal(p.known.patchOnlyAtPoint, true)
+  assert.ok(p.known.derivativeAtPatchTex.includes('\\lim'), '严格结论应给出极限过程')
+  assert.ok(p.known.facts.length >= 3, '至少列出三条结论')
+  assert.ok(
+    p.known.facts.some((f) => f.includes('只作用于')),
+    '必须说明补定义只作用于指定点'
+  )
+})
+
+test('导数-94 补定义只作用于指定点，邻点函数值不变', () => {
+  const p = presets.find((v) => v.id === 'osc-square')
+  assert.ok(p.fn)
+  // 原始函数在 0 处无定义
+  assert.ok(Number.isNaN(p.fn(0)))
+  // 补定义点本身有值
+  assert.equal(p.patch.x, 0)
+  assert.equal(p.patch.y, 0)
+  // 邻点值与解析式一致（补定义不能把一整段区间都改成 0）
+  for (const x of [1e-3, 1e-6, -1e-4]) {
+    near(p.fn(x), x * x * Math.sin(1 / x), 1e-12, `x=${x}`)
+    assert.notEqual(p.fn(x), 0, `x=${x} 不应被补定义抹平`)
+  }
+})
+
+/* ================================================================== */
+/* 十五、v0.3.1 回归：误差分析不得造假                                */
+/* ================================================================== */
+
+test('导数-95 |x| 预设的 exactDf 在 0 处必须是 NaN，不能是 0', () => {
+  const p = presets.find((v) => v.id === 'absolute')
+  assert.ok(p)
+  assert.ok(Number.isNaN(p.exactDf(0)), '0 处不可导，解析导数必须是 NaN')
+  assert.equal(p.exactDf(-2), -1)
+  assert.equal(p.exactDf(2), 1)
+})
+
+test('导数-96 不可导点的 sweep 不提供参照值、不生成误差列', () => {
+  const r = sweepQuotient(Math.abs, 0, hSchedule(1, 1e-8, 6), { differentiable: false })
+  assert.equal(r.reference, null)
+  assert.equal(r.referenceSource, 'none')
+  assert.equal(r.hasReference, false)
+  assert.ok(r.reason.includes('不可导'))
+  for (const row of r.rows) {
+    assert.equal(row.errorForward, null)
+    assert.equal(row.errorBackward, null)
+    assert.equal(row.errorCentral, null)
+  }
+  // 差商本身仍可展示：中心差商恒为 0，前向 +1、后向 −1
+  for (const row of r.rows) {
+    assert.equal(row.central, 0)
+    assert.equal(row.forward, 1)
+    assert.equal(row.backward, -1)
+  }
+})
+
+test('导数-97 确认可导时才用数值结果作参照值，并标注来源', () => {
+  const r = sweepQuotient(Math.sin, 0.7, [0.1], { differentiable: true })
+  assert.equal(r.referenceSource, 'adaptive')
+  assert.equal(r.hasReference, true)
+  near(r.reference, Math.cos(0.7), 1e-6)
+  assert.ok(Number.isFinite(r.rows[0].errorCentral))
+})
+
+test('导数-98 解析参照值优先于数值参照值', () => {
+  const r = sweepQuotient(Math.sin, 0.7, [0.1], { reference: Math.cos(0.7), differentiable: true })
+  assert.equal(r.referenceSource, 'exact')
+  assert.equal(r.reference, Math.cos(0.7))
+})
+
+/* ================================================================== */
+/* 十六、v0.3.1 回归：导函数绘图                                      */
+/* ================================================================== */
+
+test('导数-99 sin(20x) 的导函数不得被切成碎段', () => {
+  const r = sampleDerivative((x) => Math.sin(20 * x), { xmin: -3, xmax: 3, count: 401 })
+  assert.equal(r.segments.length, 1, `应是一整段，实际被切成 ${r.segments.length} 段`)
+  assert.equal(r.ys.filter((v) => v === null).length, 0)
+})
+
+test('导数-100 |x| 的导函数在 0 处必须断开成两段', () => {
+  const r = sampleDerivative(Math.abs, { xmin: -2, xmax: 2, count: 81 })
+  assert.equal(r.segments.length, 2)
+  assert.ok(r.breaks.some((b) => Math.abs(b.x) < 1e-9), '断点应落在 0 附近')
+})
+
+test('导数-101 小幅度 1e-6·|x| 的导函数同样在 0 处断开', () => {
+  const r = sampleDerivative((x) => 1e-6 * Math.abs(x), { xmin: -2, xmax: 2, count: 81 })
+  assert.equal(r.segments.length, 2, '幅度小不代表没有尖角')
+  assert.ok(r.breaks.some((b) => Math.abs(b.x) < 1e-9))
+})
+
+test('导数-102 数值很大但连续的导函数不得被切断', () => {
+  const r = sampleValues((x) => 1e6 * Math.cos(x), { xmin: -3, xmax: 3, count: 201 })
+  assert.equal(r.segments.length, 1, '1e6·cos x 连续，不能被当成跳变')
+})
+
+test('导数-103 sampleValues 在真实跳变处断开', () => {
+  const r = sampleValues((x) => Math.sign(x), { xmin: -2, xmax: 2, count: 81 })
+  assert.equal(r.segments.length, 2)
+  assert.ok(r.breaks.some((b) => Math.abs(b.x) < 1e-9))
+})
+
+test('导数-104 采样结果始终暴露 isolated 数组，不静默丢弃孤立值', () => {
+  for (const r of [
+    sampleDerivative(Math.abs, { xmin: -2, xmax: 2, count: 81 }),
+    sampleValues((x) => Math.sign(x), { xmin: -2, xmax: 2, count: 81 })
+  ]) {
+    assert.ok(Array.isArray(r.isolated), '必须提供 isolated 数组')
+  }
+})
+
+/* ================================================================== */
+/* 十七、v0.3.1 回归：教学内容与预设自洽性                            */
+/* ================================================================== */
+
+test('导数-105 eˣ 预设说明 f′ = f 的通解是 C·eˣ', () => {
+  const p = presets.find((v) => v.id === 'exponential')
+  assert.ok(p.goal.includes('C'), '必须提到任意常数 C')
+  assert.ok(p.goal.includes('通解'), '必须说明这是通解')
+  assert.ok(!/相差常数意义下/.test(p.goal), '不能再说「相差常数」')
+})
+
+test('导数-106 sign x 预设说明左右差商同号趋向 +∞', () => {
+  const p = presets.find((v) => v.id === 'sign')
+  assert.ok(p.goal.includes('同号'), '必须指出左右差商同号')
+  // 用数值核实这句话：sign 0 = 0，两侧差商都是 1/h → +∞
+  for (const h of [1e-2, 1e-4]) {
+    const l = oneSidedDerivative(Math.sign, 0, 'left', { h0: h })
+    const r = oneSidedDerivative(Math.sign, 0, 'right', { h0: h })
+    assert.equal(l.status, 'infinite')
+    assert.equal(r.status, 'infinite')
+    assert.ok(l.sign > 0, '左差商应为正')
+    assert.ok(r.sign > 0, '右差商应为正')
+  }
+})
+
+test('导数-107 每个预设的 exactDf 在其基准点处要么有限、要么明确为 NaN', () => {
+  for (const p of presets) {
+    if (typeof p.exactDf !== 'function') continue
+    const v = p.exactDf(p.x0)
+    assert.ok(
+      Number.isFinite(v) || Number.isNaN(v),
+      `预设 ${p.id} 在 x₀ = ${p.x0} 处的解析导数必须是有限数或 NaN，实际 ${v}`
+    )
+  }
+})
+
+test('导数-108 预设的 breaks 必须真的落在不可导或未定义的点上', () => {
+  for (const p of presets) {
+    if (!Array.isArray(p.breaks)) continue
+    for (const b of p.breaks) {
+      const f = p.fn ?? ((x) => p.exactDf(x))
+      // 断点处要么函数无定义，要么不可导
+      const c = classifyPoint(p.fn ?? f, b)
+      const ok =
+        c.status === 'undefined' ||
+        c.status === 'not-differentiable' ||
+        c.status === 'differentiable-one-sided' ||
+        c.status === 'uncertain'
+      assert.ok(ok, `预设 ${p.id} 的断点 ${b} 被判为 ${c.status}/${c.reason}`)
+    }
+  }
 })

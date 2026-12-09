@@ -384,7 +384,12 @@ export function useDerivative() {
     const clamped = clamp(next, view.xmin, view.xmax)
     if (Math.abs(clamped - x0.value) < 1e-12) return
     x0.value = clamped
-    activePresetId.value = ''
+    // **不要在这里清空 activePresetId。**
+    // 预设身份（表达式、解析导数、已知断点、补定义点）属于「函数」，
+    // 切点位置属于「这次要看哪里」—— 两件事必须分开。
+    // 清空身份会让「补定义」信息在刷新页面后丢失，
+    // 也会让已经手推好的解析导数突然不可用。
+    // 需要判断「当前点是否还在预设点上」时用 atPresetPoint。
     refreshQuotient()
     schedulePoint()
     scheduleSweep()
@@ -733,7 +738,17 @@ export function useDerivative() {
       if (disposed || !evaluator) return
       const ex = exactDerivativeAt(x0.value)
       const reference = Number.isFinite(ex) ? ex : undefined
-      sweep.value = sweepQuotient(evaluator, x0.value, hSchedule(1, 1e-12, 13), { reference })
+      // 没有解析参照值时，**不能**拿自适应差分的结果冒充真实导数：
+      // |x| 在 0 处中心差商恒为 0，自适应算法也会返回 0，
+      // 于是会画出一条「误差 = |差商 − 0|」的曲线，看起来像模像样，
+      // 实际上那个「真实导数 0」根本不存在。
+      // 只有可导性判定明确为「可导」时才允许用数值参照值。
+      const st = point.value?.status
+      const differentiable = st === 'differentiable' || st === 'differentiable-one-sided'
+      sweep.value = sweepQuotient(evaluator, x0.value, hSchedule(1, 1e-12, 13), {
+        reference,
+        differentiable: Number.isFinite(ex) ? undefined : differentiable
+      })
     }, SWEEP_DELAY)
   }
 
@@ -939,8 +954,12 @@ export function useDerivative() {
     for (const key of ['a', 'b', 'c']) {
       if (Math.abs((p.params?.[key] ?? 1) - params[key]) > 1e-12) return null
     }
-    if (patchOn.value && patchPoint.value && Math.abs(x - patchPoint.value.x) < 1e-12) {
-      return Number.isFinite(p.patch?.derivative) ? p.patch.derivative : null
+    if (patchPoint.value && Math.abs(x - patchPoint.value.x) < 1e-12) {
+      // 补定义点上的导数是**手推的严格结论**，只在这个点补了定义时才成立。
+      // 没有打开补定义 ⇒ 函数在那里仍然无定义 ⇒ 没有导数。
+      const known = p.known?.derivativeAtPatch
+      if (!patchOn.value) return null
+      return Number.isFinite(known) ? known : null
     }
     const v = p.exactDf(x)
     return Number.isFinite(v) ? v : null
@@ -954,6 +973,18 @@ export function useDerivative() {
   })
 
   const currentPreset = computed(() => presetById(activePresetId.value))
+
+  /**
+   * 当前切点是否正好落在预设自带的基准点上。
+   *
+   * 预设身份（activePresetId）与切点位置是两件事：
+   * 拖动切点只改变位置，不改变「现在用的是哪个预设」。
+   */
+  const atPresetPoint = computed(() => {
+    const p = currentPreset.value
+    if (!p) return false
+    return Math.abs(x0.value - p.x0) < 1e-9
+  })
 
   const canPatch = computed(() => Boolean(patchPoint.value))
 
@@ -1036,6 +1067,7 @@ export function useDerivative() {
     dfSymbolicCurve,
     activePresetId,
     currentPreset,
+    atPresetPoint,
     patchPoint,
     // 派生
     status,
