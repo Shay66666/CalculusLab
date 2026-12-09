@@ -1,14 +1,14 @@
 {
   "name": "calculus-lab",
   "private": true,
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Calculus Lab — 微积分交互式可视化教学平台",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test tests/core.test.mjs tests/integration.test.mjs tests/accumulation.test.mjs tests/differentiation.test.mjs tests/kinematics.test.mjs tests/optimization.test.mjs tests/relatedRates.test.mjs tests/accumulatedQuantity.test.mjs tests/projectile.test.mjs tests/sequenceLimit.test.mjs tests/functionLimit.test.mjs tests/infinitesimal.test.mjs tests/continuity.test.mjs"
+    "test": "node --test tests/core.test.mjs tests/integration.test.mjs tests/accumulation.test.mjs tests/differentiation.test.mjs tests/kinematics.test.mjs tests/optimization.test.mjs tests/relatedRates.test.mjs tests/accumulatedQuantity.test.mjs tests/projectile.test.mjs tests/sequenceLimit.test.mjs tests/functionLimit.test.mjs tests/infinitesimal.test.mjs tests/continuity.test.mjs tests/derivativeApps.test.mjs"
   },
   "dependencies": {
     "jsxgraph": "^1.9.2",

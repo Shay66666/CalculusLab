@@ -1,3 +1,75 @@
+# 开发记录 · Calculus Lab
+
+---
+
+## v0.5.2 · 导数及其应用（6 个实验，集中开发第一版）
+
+**日期**：2026-12-09　**基线**：`8abe110`（v0.5.1）
+
+### 做了什么
+
+按章节集中开发，一次完成 `ch-02` 收尾与 `ch-03` 全部四节：导数及其应用共 6 个实验，
+累计 **19/30**。开发规模按精简策略压缩（每实验 2~5 组预设、2~3 道思考题），
+但数学准确性规范一条没松。
+
+| 实验 | 目录 | 关键实现 |
+| --- | --- | --- |
+| 原函数与导函数联动 | `experiments/derivative-graph/` | 上下双图共用横轴、纵轴各自独立；切点滑块吸附驻点 / 不可导点 |
+| 泰勒多项式 | `experiments/taylor/` | 手推系数 + 误差剖面 + 拉格朗日余项的**采样上界** |
+| 中值定理 | `experiments/mvt/` | 拖动端点；割线 / 平行切线；条件逐条核对 + 两个反例 |
+| 单调性与极值 | `experiments/monotonicity/` | f / f′ / f″ 三层；第一、第二充分条件并排对照 |
+| 凹凸性与拐点 | `experiments/concavity/` | 与单调性共用布局与绘图组件；拐点必须 f″ 两侧异号 |
+| 洛必达法则 | `experiments/lhopital/` | 两个比值的逼近轨迹 + 逐档读数 + 两组失效反例 |
+
+### 新增共享层
+
+- `core/taylor.js`：阶乘、多项式求值、误差剖面、余项采样上界、`symbolicTaylor`（math.js 高阶符号求导）
+- `core/calculusTheorems.js`：`signSegments`（导数符号区间）、`concatSegments`（凹凸 + 拐点）、
+  `findLagrangePoints` / `findRollePoints`、`checkMvtConditions`、`lhopitalTrace`、`detectIndeterminate`
+- `core/derivativeGraph.js`：单调区间、`slopeAt`（不可导点返回 null，**不**回退到数值差商）
+- `graphics/calculusGeometry.js`：`makeScale` / `toPolylines` / `padRange` / `robustRange`（纯几何，不碰 DOM）
+- `components/ui/DerivativeAppPlot.vue`：SVG 主图（坐标轴 / 曲线 / 阴影 / 标记 / 标注），五个实验共用
+
+### 踩过的坑（都修了）
+
+1. **`toPolylines` 输出不是合法 path**：拼接时漏了 `M`，浏览器直接丢弃整条曲线。
+   现在统一输出 `M… L… L…`，并有测试（`绘图-01`）。
+2. **SVG 内联 `stroke="var(--x)"` 把整组 presentation attribute 判为无效**，
+   曲线颜色全部退回默认值。改为 CSS 类（`.dap__curve.tone-f`）。
+3. **同页多张图共用 `clipPath` id**：后创建的覆盖先创建的，导致曲线被别的面板裁掉。
+   现在每个组件实例带唯一 id。
+4. **多面板坐标耦合**：曾让子图共用「整帧」外框（`top` + `height`），
+   结果子图的 `y` 比例尺与整帧的布局字段同名互相覆盖，第二块面板整条曲线飞到画布外。
+   结论：**每张图都是自己的局部画布（左上角 0,0）**，纵向偏移由外层容器负责。
+5. **导数纵轴按 1 兜底**：`Math.max(span, 1e-9)` 让 `3x²−3` 的值域 [-3, 3] 被压成一条平线；
+   而 `Math.max(span, 1)` 又会把 `x³` 的 f′ 压扁。现在只用采样极值定轴，退化时才给 ±1。
+6. **临界点合并**：数值上 f′ 很少恰好为 0，`x²` 的驻点被拆成「极大 + 极小」两个极值点。
+   现在按两侧真实符号重新定性，不变号的驻点单独放 `flatPoints`。
+7. **罗尔判据的尺度**：`|f(b)−f(a)| ≤ 1e-9·max(1,|f(a)|,|f(b)|)` 在端点值为 0 时
+   把「相差 4」判成相等。改成只以端点值量级为参照。
+8. **未定式判定的绝对阈值**：一开始想用「末档 < 1e-6 就算趋于 0」，立刻被 `3x` 打脸（末档 3e-6）。
+   改为看**对数斜率**（h 每缩小一个量级，|y| 是否也掉一个量级）。
+9. **±∞ 被抹成 NaN**：洛必达预设的 `safe()` 包装用了 `Number.isFinite`，
+   把 `Math.exp(1e7) = Infinity` 变成 NaN，未定式判定直接报「采样失败」。±∞ 必须保留。
+10. **滑块停在 1e-16**：`|x|` 的不可导点、`−x²` 的驻点都在 0，滑块却停在 ±2e-16，
+    结论从「f′ 不存在」变成「f′ = 1」。现在滑块吸附关键点（容差 1e-2）。
+
+### 测试
+
+| 项 | 数字 |
+| --- | --- |
+| 本次新增测试 | `tests/derivativeApps.test.mjs`，**56 条**，全部通过 |
+| 相关回归测试 | `differentiation.test.mjs` + `core.test.mjs`（165 条）、`optimization.test.mjs`（全部通过），0 失败 |
+| 本次未运行 | 其余历史测试文件（按增量策略留给 v1.0.0 全量验收） |
+| 浏览器实测 | `scripts/verify-derivative-apps.mjs`，**51 项全部通过**（6 个实验的核心交互 + 状态保存 + 移动端 + 0 console error） |
+
+### 已知限制（已记入 FINAL-ACCEPTANCE）
+
+- 泰勒自定义表达式只接受 math.js 能符号求导的式子，阶数上限 12；
+- 中值定理检测不到相切型重根（f′ 只接触割线斜率、不变号）；
+- 洛必达每个预设手写 `df` / `dg`，没有接自动求导。
+
+---
 # 开发进度 · Calculus Lab
 
 > 版本 **v0.5.1** ｜ 最后更新：2026-12-09

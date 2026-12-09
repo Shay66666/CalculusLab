@@ -72,6 +72,36 @@ const experimentModules = {
     loader: () => import('./continuity/ContinuityLab.vue'),
     delay: 120,
     timeout: 20000
+  }),
+  'derivative-graph': defineAsyncComponent({
+    loader: () => import('./derivative-graph/DerivativeGraphLab.vue'),
+    delay: 120,
+    timeout: 20000
+  }),
+  taylor: defineAsyncComponent({
+    loader: () => import('./taylor/TaylorLab.vue'),
+    delay: 120,
+    timeout: 20000
+  }),
+  mvt: defineAsyncComponent({
+    loader: () => import('./mvt/MvtLab.vue'),
+    delay: 120,
+    timeout: 20000
+  }),
+  monotonicity: defineAsyncComponent({
+    loader: () => import('./monotonicity/MonotoneLab.vue'),
+    delay: 120,
+    timeout: 20000
+  }),
+  concavity: defineAsyncComponent({
+    loader: () => import('./concavity/ConcavityLab.vue'),
+    delay: 120,
+    timeout: 20000
+  }),
+  lhopital: defineAsyncComponent({
+    loader: () => import('./lhopital/LhopitalLab.vue'),
+    delay: 120,
+    timeout: 20000
   })
 }
 

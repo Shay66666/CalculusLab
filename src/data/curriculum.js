@@ -74,18 +74,18 @@ export const chapters = [
       {
         slug: 'derivative-graph',
         title: '原函数与导函数联动',
-        status: 'planned',
-        phase: '第二阶段',
-        summary: '上下双图联动，原函数的单调性与导函数的符号一一对应。',
-        focus: ['f 与 f′ 的关系', '可导与连续']
+        status: 'ready',
+        phase: 'v0.5.2',
+        summary: '上下双图共用横轴：切点怎么动，f′ 的值与符号就怎么变；不可导点处 f′ 直接断开。',
+        focus: ['f 与 f′ 的关系', '单调性判据', '驻点与不可导点']
       },
       {
         slug: 'taylor',
         title: '高阶逼近与泰勒多项式',
-        status: 'planned',
-        phase: '第三阶段',
-        summary: '逐阶添加项，观察多项式如何在一点附近贴合曲线。',
-        focus: ['泰勒展开', '余项']
+        status: 'ready',
+        phase: 'v0.5.2',
+        summary: '逐阶添加项，观察多项式如何在一点附近贴合曲线；误差曲线与余项估计同步给出。',
+        focus: ['泰勒展开', '余项', '收敛半径']
       }
     ]
   },
@@ -98,34 +98,34 @@ export const chapters = [
       {
         slug: 'mvt',
         title: '罗尔定理与拉格朗日中值定理',
-        status: 'planned',
-        phase: '第三阶段',
-        summary: '自动寻找满足定理结论的 ξ，并验证条件是否必要。',
-        focus: ['中值定理', '定理条件']
+        status: 'ready',
+        phase: 'v0.5.2',
+        summary: '拖动区间端点，割线与平行切线同步更新；逐条核对定理前提，并给出两个条件不满足的反例。',
+        focus: ['中值定理', '定理条件', '反例']
       },
       {
         slug: 'monotonicity',
         title: '单调性与极值判别',
-        status: 'planned',
-        phase: '第三阶段',
-        summary: '导数符号区间着色，极值点自动标注。',
-        focus: ['单调区间', '第一充分条件']
+        status: 'ready',
+        phase: 'v0.5.2',
+        summary: 'f 与 f′ 双层联动：符号区间着色、驻点与极值标记，两条充分条件并排对照。',
+        focus: ['单调区间', '第一 / 第二充分条件', '驻点不一定是极值']
       },
       {
         slug: 'concavity',
         title: '凹凸性与拐点',
-        status: 'planned',
-        phase: '第三阶段',
-        summary: '二阶导数符号与曲线弯曲方向同步呈现。',
-        focus: ['凹凸性', '拐点']
+        status: 'ready',
+        phase: 'v0.5.2',
+        summary: '二阶导数符号与曲线弯曲方向同步呈现，明确「f″ = 0 不是拐点」的判定口径。',
+        focus: ['凹凸性', '拐点判定', '术语约定']
       },
       {
         slug: 'lhopital',
         title: '洛必达法则的可视化验证',
-        status: 'planned',
-        phase: '第三阶段',
-        summary: '对 0/0 与 ∞/∞ 型，比较两个函数趋于零的速度。',
-        focus: ['未定式', '洛必达法则']
+        status: 'ready',
+        phase: 'v0.5.2',
+        summary: '同时画出原比值与导数比值的逼近轨迹，并给出两组「法则失效」的反例。',
+        focus: ['未定式', '洛必达法则', '失效条件']
       }
     ]
   },
