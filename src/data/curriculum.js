@@ -202,7 +202,7 @@ export const chapters = [
       {
         slug: 'surface-contour',
         title: '二元函数曲面与等高线',
-        status: 'planned',
+        status: 'ready',
         phase: '第四阶段',
         summary: '三维曲面与等高线图联动，支持旋转与剖面。',
         focus: ['二元函数', '等高线']
@@ -210,7 +210,7 @@ export const chapters = [
       {
         slug: 'partial-derivative',
         title: '偏导数与切平面',
-        status: 'planned',
+        status: 'ready',
         phase: '第四阶段',
         summary: '沿两个坐标方向的切线共同张成切平面。',
         focus: ['偏导数', '全微分']
@@ -218,7 +218,7 @@ export const chapters = [
       {
         slug: 'double-integral',
         title: '二重积分的分割求和',
-        status: 'planned',
+        status: 'ready',
         phase: '第四阶段',
         summary: '网格细分时，小柱体体积和逼近曲顶柱体体积。',
         focus: ['二重积分', '累次积分']

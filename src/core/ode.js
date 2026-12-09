@@ -238,23 +238,69 @@ export function logisticExact(r, K, y0) {
 }
 
 /**
- * 「数值不稳定」的判据：y′ = −λy 用显式欧拉时，|1 − λh| > 1 就会振荡放大。
+ * 显式欧拉在**线性测试方程** y′ = −λy 上的稳定性。
  *
- * 返回稳定区域（用 λh 表示）：0 < λh < 2。
+ * 放大因子 R(z) = 1 − z，z = λh。判据：
+ *   |z| < 1 → |R| < 1，单调衰减（渐近稳定）
+ *   z = 1   → R = 0，一步收敛
+ *   1 < z < 2 → |R| < 1 但为负，振荡衰减（仍属稳定）
+ *   0 < z < 2 是稳定区；z = 2 时 R = −1，**正好落在边界上**（临界振荡，不衰减也不放大）
+ *   z > 2   → |R| > 1，振荡发散
+ *
+ * ⚠️ 这套判据**只对线性方程 y′ = −λy 成立**。
+ * 不能把它套到 y′ = +y（增长方程）上：那里 λ 应为负，z = λh < 0，
+ * 显式欧拉在 y′ = y 上永远是稳定的（R = 1 + h > 1，跟着真解一起增长）。
+ *
+ * @param {number} lambda  正数，表示方程 y′ = −λy 的 λ
+ * @param {number} h       步长
  */
 export function eulerStability(lambda, h) {
   const z = Number(lambda) * Number(h)
-  if (!isNum(z)) return { z: null, stable: null, factor: null, note: '参数无效' }
+  if (!isNum(z)) return { z: null, stable: null, factor: null, region: 'invalid', note: '参数无效' }
   const factor = 1 - z
+  const absR = Math.abs(factor)
+  // 浮点容差：z = 2 时 R = −1，属于边界
+  const eps = 1e-12
+  let region
+  let stable
+  let note
+  if (z <= 0) {
+    region = 'growth'
+    stable = true
+    note = `z = λh = ${fmt(z, 3)} ≤ 0：这是增长方程（y′ = +|λ|y），显式欧拉不会引入振荡`
+  } else if (z < 1 - eps) {
+    region = 'contractive'
+    stable = true
+    note = `|1 − λh| = ${fmt(absR, 3)} < 1：单调衰减（渐近稳定）`
+  } else if (Math.abs(z - 1) <= eps) {
+    region = 'one-step'
+    stable = true
+    note = '1 − λh = 0：一步就归零（最快的衰减）'
+  } else if (z < 2 - eps) {
+    region = 'oscillatory-stable'
+    stable = true
+    note = `|1 − λh| = ${fmt(absR, 3)} < 1：数值解正负交替，但仍然衰减（属稳定区）`
+  } else if (Math.abs(z - 2) <= eps) {
+    region = 'critical'
+    stable = false
+    note = 'λh = 2：1 − λh = −1，每步只翻转符号、幅度不变 —— 临界振荡，不在渐近稳定区域内'
+  } else {
+    region = 'unstable'
+    stable = false
+    note = `|1 − λh| = ${fmt(absR, 3)} > 1：误差被逐级放大（振荡发散）`
+  }
+  return { z, factor, absR, stable, region, note }
+}
+
+/**
+ * Logistic 在平衡点 y* 附近的线性化：令 u = y − y*，u′ ≈ f′(y*)·u。
+ * 这只能说明**局部**稳定性，不能说明全局行为。
+ */
+export function linearizeLogistic(r, K, yStar) {
+  const slope = r * (1 - (2 * yStar) / K)
   return {
-    z,
-    factor,
-    stable: Math.abs(factor) <= 1,
-    note:
-      Math.abs(factor) > 1
-        ? `|1 − λh| = ${fmt(Math.abs(factor), 3)} > 1：误差会被逐级放大（振荡发散）`
-        : z > 1
-          ? `稳定但不单调：|1 − λh| = ${fmt(Math.abs(factor), 3)} ≤ 1，解在正负之间来回`
-          : '稳定且单调'
+    slope,
+    kind: slope < 0 ? '局部渐近稳定' : slope > 0 ? '局部不稳定' : '线性项为 0，判不出',
+    note: `在 y* = ${yStar} 附近，f′(y*) = ${fmt(slope, 4)}。这只是一阶近似，不是全局结论。`
   }
 }

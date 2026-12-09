@@ -17,7 +17,7 @@ import { useDirectionField } from './useDirectionField.js'
 
 const api = useDirectionField()
 const { state: ui } = useUiState()
-const { preset, frame, field, showField, x0, y0, slopeAtInit } = api
+const { preset, frame, field, showField, x0, y0, slopeAtInit, poles, domain } = api
 
 const plotEl = ref(null)
 let ro = null
@@ -85,6 +85,22 @@ const legend = computed(() => [
   { tone: 'eq', label: '平衡解' }
 ])
 const readout = computed(() => `f(x₀, y₀) = ${fmt(slopeAtInit.value, 3)}`)
+
+/** 奇点竖线：解在那里爆掉 */
+const poleGuides = computed(() => {
+  const f = frame.value
+  return poles.value
+    .filter((p) => p.x >= f.x.min && p.x <= f.x.max)
+    .map((p) => ({ x1: f.x.a.to(p.x), x2: f.x.a.to(p.x), y1: f.top, y2: f.height - f.bottom, tone: 'inflection', dash: true, opacity: 0.7 }))
+})
+
+const domainText = computed(() => {
+  const d = domain.value
+  if (!Number.isFinite(d.lo) && !Number.isFinite(d.hi)) return '解区间：全体实数'
+  const lo = Number.isFinite(d.lo) ? fmt(d.lo, 4) : '−∞'
+  const hi = Number.isFinite(d.hi) ? fmt(d.hi, 4) : '+∞'
+  return `解区间：(${lo}, ${hi})　越界部分不画`
+})
 </script>
 
 <template>
@@ -107,13 +123,14 @@ const readout = computed(() => `f(x₀, y₀) = ${fmt(slopeAtInit.value, 3)}`)
           :field="showField ? field.points : []"
           :curves="curves"
           :hlines="hlines"
+          :guides="poleGuides"
           :markers="markers"
           :legend="legend"
           :readout="readout"
         />
       </div>
       <div class="stage__hint">
-        <span class="mono">初值 ({{ fmt(x0, 2) }}, {{ fmt(y0, 2) }})　解只画在定义域内，不越过平衡解与奇点</span>
+        <span class="mono">初值 ({{ fmt(x0, 2) }}, {{ fmt(y0, 2) }})　{{ domainText }}</span>
       </div>
     </section>
 
@@ -174,7 +191,11 @@ const readout = computed(() => `f(x₀, y₀) = ${fmt(slopeAtInit.value, 3)}`)
           <input class="range" type="range" :min="preset.view.ymin" :max="preset.view.ymax" :step="(preset.view.ymax - preset.view.ymin) / 400" :value="y0" @input="api.setY0(Number($event.target.value))" />
           <span class="mono val">{{ fmt(y0, 2) }}</span>
         </div>
-        <p class="dim dim--tight">拖动 y₀ 看解曲线怎么变：同一斜率场，不同初值，互不相交的两族解。</p>
+        <p class="dim dim--tight">拖动 y₀ 看解曲线怎么变：曲线一定经过 (x₀, y₀)。</p>
+        <div v-if="poles.length" class="warn">
+          当前初值下解在有限时刻爆掉：x ≈ {{ fmt(poles[0].x, 4) }}。
+          越界的那一支**不画** —— 它不是同一个解。
+        </div>
       </section>
 
       <section class="sec">
@@ -351,5 +372,14 @@ const readout = computed(() => `f(x₀, y₀) = ${fmt(slopeAtInit.value, 3)}`)
 }
 .dim--tight {
   margin-top: 4px;
+}
+.warn {
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  border-radius: var(--r-xs);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 9.5px;
+  line-height: 1.55;
 }
 </style>

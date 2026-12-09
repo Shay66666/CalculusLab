@@ -119,25 +119,37 @@ const statusText = computed(() => {
       </section>
 
       <section class="sec">
-        <h3 class="sec__h">稳定性（y′ = −λy）</h3>
-        <div class="kv">
-          <div class="kv-row">
-            <span>λ</span>
-            <span class="mono">{{ preset.stableLambda }}</span>
+        <h3 class="sec__h">
+          稳定性
+          <span class="chip chip--xs chip--plain">
+            {{ stability.applies === false ? '不适用' : stability.linearized ? '平衡点附近线性化' : 'y′ = −λy' }}
+          </span>
+        </h3>
+        <template v-if="stability.applies">
+          <div class="kv">
+            <div class="kv-row">
+              <span>λ</span>
+              <span class="mono">{{ num(stability.lambda, 4) }}</span>
+            </div>
+            <div class="kv-row">
+              <span>λh</span>
+              <span class="mono">{{ num(stability.z, 4) }}</span>
+            </div>
+            <div class="kv-row kv-row--em">
+              <span>1 − λh</span>
+              <span class="mono">{{ num(stability.factor, 4) }}</span>
+            </div>
           </div>
-          <div class="kv-row">
-            <span>λh</span>
-            <span class="mono">{{ num(stability.z, 4) }}</span>
-          </div>
-          <div class="kv-row kv-row--em">
-            <span>1 − λh</span>
-            <span class="mono">{{ num(stability.factor, 4) }}</span>
-          </div>
-        </div>
-        <p class="note" :class="stability.stable ? 'is-ok' : 'is-bad'">{{ stability.note }}</p>
+          <p class="note" :class="stability.stable ? 'is-ok' : 'is-bad'">{{ stability.note }}</p>
+        </template>
+        <p v-else class="note is-ok">{{ stability.note }}</p>
         <p class="dim dim--tight">
-          显式欧拉的稳定域是 0 &lt; λh &lt; 2（对实系数 λ &gt; 0）。超出后误差每步乘上 |1 − λh| &gt; 1，
-          逐级放大 —— 这就是「不稳定」的全部含义。
+          稳定区 0 &lt; λh &lt; 2：z &lt; 1 单调衰减；1 &lt; z &lt; 2 振荡但仍衰减；
+          <b>z = 2 时 R = −1，属临界振荡，不在渐近稳定区域内</b>；z &gt; 2 才真正发散。
+        </p>
+        <p class="dim dim--tight">
+          这套判据只对线性衰减方程成立。Logistic 是非线性的，上面的数字来自「在 y* 处线性化」，
+          只是局部结论。
         </p>
       </section>
 

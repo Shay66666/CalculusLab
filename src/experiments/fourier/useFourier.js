@@ -6,7 +6,7 @@ import { computed, reactive, ref } from 'vue'
 import { fmt } from '../../core/ode.js'
 import { makeScale, padRange, ticksOf, toPolylines } from '../../graphics/calculusGeometry.js'
 
-import { fourierPartial, gibbsPeak, presetById, presets } from './presets.js'
+import { fourierPartial, gibbsPeak, jumpLimits, presetById, presets, sawtoothPeak } from './presets.js'
 
 export const STORAGE_KEY = 'calculus-lab:fourier:v1'
 export const MAX_N = 60
@@ -85,14 +85,32 @@ export function useFourier() {
     return { xs, ys }
   })
 
-  /** 吉布斯峰值：数值观察，明确标注 */
-  const gibbs = computed(() => gibbsPeak(effectiveN.value, { samples: 12001 }))
-
-  /** 跳变点处的收敛值：左右极限的平均 */
-  const jumpInfo = computed(() => {
+  /**
+   * 吉布斯峰值：**按当前波形**计算，不能拿方波的分折锯齿波。
+   * 方波理论峰值 1.17898；锯齿波只有 1/2 的跳变方向，峰值不同（约 1.1593）。
+   */
+  const gibbs = computed(() => {
     const n = effectiveN.value
-    const atJump = preset.value.partial(0, n)
-    return { value: atJump, left: 1, right: -1, average: 0 }
+    const raw = preset.value.kind === 'sawtooth' ? sawtoothPeak(n, { samples: 12001 }) : gibbsPeak(n, { samples: 12001 })
+    // 两种基准分别对应平台幅值 1、跳变幅度 2（两个预设的幅值都是 ±1）
+    return { ...raw, relToJump: (raw.peak - 1) / 2, relToPlateau: raw.peak - 1 }
+  })
+
+  /** 当前波形的第一个跳变点（在视窗内）与其左右极限 */
+  const jumpInfo = computed(() => {
+    const p = preset.value
+    const n = effectiveN.value
+    const candidates = p.jumpAt ?? []
+    const v = p.view
+    const jx = candidates.find((x) => x >= v.xmin && x <= v.xmax) ?? 0
+    if (p.kind === 'sawtooth') {
+      // 锯齿波在 x = π 处从 +1 跳到 −1
+      const left = 1
+      const right = -1
+      return { x: jx, at: p.partial(jx, n), left, right, average: (left + right) / 2, kind: 'sawtooth' }
+    }
+    const lim = jumpLimits(jx)
+    return { x: jx, at: p.partial(jx, n), ...lim, kind: 'square' }
   })
 
   const atX = computed(() => {

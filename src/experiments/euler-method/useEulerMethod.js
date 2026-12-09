@@ -3,7 +3,7 @@
  */
 import { computed, reactive, ref } from 'vue'
 
-import { compareWithExact, eulerSolve, eulerStability, fmt, slopeField } from '../../core/ode.js'
+import { compareWithExact, eulerSolve, eulerStability, fmt, linearizeLogistic, slopeField } from '../../core/ode.js'
 import { makeScale, padRange, ticksOf, toPolylines } from '../../graphics/calculusGeometry.js'
 
 import { presetById, presets } from './presets.js'
@@ -82,8 +82,43 @@ export function useEulerMethod() {
     return { x: last.x, y: last.y, exact: ex, err: ex === null ? null : Math.abs(last.y - ex) }
   })
 
-  /** 稳定性：y′ = −λy 的显式欧拉要求 |1 − λh| ≤ 1 */
-  const stability = computed(() => eulerStability(preset.value.stableLambda, h.value))
+  /**
+   * 稳定性：**只对衰减方程与线性化后的 Logistic 有意义**。
+   *  - decay：直接套 y′ = −λy 的判据；
+   *  - linearized：先在平衡点处线性化得到 λ，再用同一判据；
+   *  - growth（y′ = y）：没有这个限制，返回 notApplicable。
+   */
+  const stability = computed(() => {
+    const p = preset.value
+    if (p.stabilityMode === 'growth') {
+      return {
+        applies: false,
+        z: null,
+        factor: null,
+        absR: null,
+        stable: null,
+        region: 'not-applicable',
+        note: 'y′ = y 是增长方程，放大因子 1 + h > 1 与真解同向增长，不存在「稳定域」问题。'
+      }
+    }
+    if (p.stabilityMode === 'linearized') {
+      const { r, K, yStar } = p.linearize
+      const lin = linearizeLogistic(r, K, yStar)
+      // 线性化后 u′ ≈ f′(y*)·u，衰减要求 f′(y*) < 0，λ = |f′(y*)|
+      const lambda = Math.abs(lin.slope)
+      const res = eulerStability(lambda, h.value)
+      return {
+        ...res,
+        applies: true,
+        linearized: true,
+        lambda,
+        lin,
+        note: `${lin.note} 取 λ = |f′(y*)| = ${fmt(lambda, 3)}；${res.note}`
+      }
+    }
+    const lambda = p.stableLambda
+    return { ...eulerStability(lambda, h.value), applies: true, lambda }
+  })
 
   /** 步长减半后误差缩小几倍（一阶方法应接近 2） */
   const halving = computed(() => {

@@ -142,6 +142,21 @@ const experimentModules = {
     loader: () => import('./euler-method/EulerLab.vue'),
     delay: 120,
     timeout: 20000
+  }),
+  'surface-contour': defineAsyncComponent({
+    loader: () => import('./surface-contour/SurfaceContourLab.vue'),
+    delay: 120,
+    timeout: 20000
+  }),
+  'partial-derivative': defineAsyncComponent({
+    loader: () => import('./partial-derivative/PartialDerivativeLab.vue'),
+    delay: 120,
+    timeout: 20000
+  }),
+  'double-integral': defineAsyncComponent({
+    loader: () => import('./double-integral/DoubleIntegralLab.vue'),
+    delay: 120,
+    timeout: 20000
   })
 }
 

@@ -21,7 +21,13 @@ export const presets = [
     radius: 1,
     center: 0,
     endpoints: [
-      { x: -1, label: 'x = −1', converge: false, why: 'Σ(−1)ⁿ 在 −1 与 1 之间振荡，不发散也不收敛' },
+      {
+        x: -1,
+        label: 'x = −1',
+        converge: false,
+        // 部分和在 0 与 1 之间来回，不趋于任何值；且通项 (−1)ⁿ 不趋于 0 ⇒ 级数发散
+        why: 'Σ(−1)ⁿ 的部分和在 0 与 1 之间振荡，没有极限；通项 (−1)ⁿ 不趋于 0 ⇒ 级数**发散**（振荡型发散）'
+      },
       { x: 1, label: 'x = 1', converge: false, why: 'Σ1 通项不趋于 0，直接发散' }
     ],
     view: { xmin: -1.6, xmax: 1.6, ymin: -2, ymax: 6 },

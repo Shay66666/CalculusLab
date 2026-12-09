@@ -239,7 +239,10 @@ test('欧拉-06 稳定域判据 0 < λh < 2', () => {
   assert.equal(eulerStability(10, 0.25).stable, false)
   assert.equal(eulerStability(10, 0.25).factor, -1.5)
   near(eulerStability(10, 0.2).factor, -1, 1e-12)
-  assert.equal(eulerStability(10, 0.2).stable, true, '边界 |1−λh| = 1 仍属稳定')
+  // v0.7.0 收紧：|1−λh| = 1 是临界振荡，不在渐近稳定区域内（幅度不衰减）
+  const edge = eulerStability(10, 0.2)
+  assert.equal(edge.region, 'critical')
+  assert.equal(edge.stable, false, '临界振荡不算渐近稳定')
 })
 
 test('欧拉-07 y′ = −10y：大步长数值解振荡放大，解析解衰减', () => {

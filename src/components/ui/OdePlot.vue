@@ -24,6 +24,8 @@ const props = defineProps({
   markers: { type: Array, default: () => [] },
   /** [{ v, label }] 水平线（平衡解） */
   hlines: { type: Array, default: () => [] },
+  /** [{ x1,y1,x2,y2, tone, dash, opacity }] 像素坐标的辅助线（奇点等） */
+  guides: { type: Array, default: () => [] },
   legend: { type: Array, default: () => [] },
   readout: { type: String, default: '' },
   xLabel: { type: String, default: 'x' },
@@ -163,6 +165,20 @@ const toneOf = (t) =>
           :y2="f.y.a.to(h.v)"
         />
 
+        <!-- 辅助线（奇点等） -->
+        <line
+          v-for="(g, i) in guides"
+          :key="`g-${i}`"
+          class="ode__guide"
+          :class="{ 'is-dash': g.dash }"
+          :x1="g.x1"
+          :y1="g.y1"
+          :x2="g.x2"
+          :y2="g.y2"
+          :stroke="toneOf(g.tone)"
+          :opacity="g.opacity ?? 0.7"
+        />
+
         <!-- 解曲线 -->
         <path
           v-for="(c, i) in curves"
@@ -236,6 +252,12 @@ const toneOf = (t) =>
   stroke-width: 1.2;
   stroke-dasharray: 6 4;
   opacity: 0.8;
+}
+.ode__guide {
+  stroke-width: 1.3;
+}
+.ode__guide.is-dash {
+  stroke-dasharray: 5 4;
 }
 .ode__curve {
   fill: none;

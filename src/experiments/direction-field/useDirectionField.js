@@ -6,7 +6,7 @@ import { computed, reactive, ref } from 'vue'
 import { evalField, fmt, slopeField } from '../../core/ode.js'
 import { makeScale, padRange, ticksOf, toPolylines } from '../../graphics/calculusGeometry.js'
 
-import { presetById, presets } from './presets.js'
+import { logisticSolutionInterval, presetById, presets } from './presets.js'
 
 export const STORAGE_KEY = 'calculus-lab:direction-field:v1'
 
@@ -38,18 +38,36 @@ export function useDirectionField() {
   })
 
   /**
-   * 解析解：从 (x0, y0) 出发。
-   * 解只画在**定义域内**；本实验的预设都在全平面有定义，
-   * 但接口保留 domain（用于将来加 1/x 这类预设）。
+   * Logistic 的有限时间奇点（只在 logistic 预设上非空）。
+   * 解在这里爆掉，必须断开，不能连着画另一支。
+   */
+  const poles = computed(() => {
+    const p = preset.value
+    if (p.id !== 'logistic') return []
+    return logisticSolutionInterval(p.K ?? 4, p.r ?? 1, x0.value, y0.value).poles
+  })
+
+  /** 包含初值点的最大解区间（±∞ 表示无界） */
+  const domain = computed(() => {
+    const p = preset.value
+    const v = p.view
+    if (p.id !== 'logistic') return { lo: -Infinity, hi: Infinity }
+    const iv = logisticSolutionInterval(p.K ?? 4, p.r ?? 1, x0.value, y0.value)
+    return { lo: iv.lo, hi: iv.hi }
+  })
+
+  /**
+   * 解析解：从 **(x0, y0)** 出发 —— x0 是用户拖动的那一个，不是预设里的固定值。
+   * 解只画在**包含初值点的最大解区间内**；越过奇点的那一支不画。
    */
   const solution = computed(() => {
     const p = preset.value
     const v = p.view
     let fn
     try {
-      fn = p.exact(p.x0, y0.value)
+      fn = p.exact(x0.value, y0.value)(x0.value)
     } catch {
-      return { xs: [], ys: [], ok: false }
+      return { xs: [], ys: [], ok: false, segments: [] }
     }
     const xs = []
     const ys = []
@@ -57,6 +75,12 @@ export function useDirectionField() {
     for (let i = 0; i < count; i += 1) {
       const x = v.xmin + ((v.xmax - v.xmin) * i) / (count - 1)
       xs.push(x)
+      // 解区间之外（被奇点截断）一律记为 null —— 断开画
+      const inside = x > domain.value.lo + 1e-9 && x < domain.value.hi - 1e-9
+      if (!inside) {
+        ys.push(null)
+        continue
+      }
       let y = null
       try {
         const r = fn(x)
@@ -187,6 +211,8 @@ export function useDirectionField() {
     toggleField,
     field,
     solution,
+    poles,
+    domain,
     slopeAtInit,
     box,
     frame,

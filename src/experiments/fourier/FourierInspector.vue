@@ -95,6 +95,10 @@ const num = (v) => (v === null || v === undefined ? '—' : fmt(v, 6))
         <h3 class="sec__h">间断点：收敛到平均值</h3>
         <div class="kv">
           <div class="kv-row">
+            <span>跳变点位置</span>
+            <span class="mono">x = {{ fmt(jumpInfo.x, 4) }}</span>
+          </div>
+          <div class="kv-row">
             <span>左极限</span>
             <span class="mono">{{ jumpInfo.left }}</span>
           </div>
@@ -103,19 +107,19 @@ const num = (v) => (v === null || v === undefined ? '—' : fmt(v, 6))
             <span class="mono">{{ jumpInfo.right }}</span>
           </div>
           <div class="kv-row kv-row--em">
-            <span>S_N(0)（x = 0 处）</span>
-            <span class="mono">{{ num(jumpInfo.value) }}</span>
+            <span>S_N 在该点</span>
+            <span class="mono">{{ num(jumpInfo.at) }}</span>
           </div>
         </div>
         <p class="note">
           Dirichlet 定理：跳跃点处 Fourier 级数收敛到
-          <span class="mono">[f(x₀⁻) + f(x₀⁺)] / 2 = (1 + (−1))/2 = 0</span>，
-          而不是 1 也不是 −1。这与「函数在该点取什么值」无关。
+          <span class="mono">[左极限 + 右极限] / 2 = ({{ jumpInfo.left }} + {{ jumpInfo.right }})/2 = {{ jumpInfo.average }}</span>，
+          这既不是左极限也不是右极限。它与「函数在该点取什么值」无关。
         </p>
       </section>
 
       <section class="sec">
-        <h3 class="sec__h">吉布斯现象</h3>
+        <h3 class="sec__h">吉布斯现象{{ preset.kind === 'sawtooth' ? '（锯齿波）' : '（方波）' }}</h3>
         <div class="kv">
           <div class="kv-row">
             <span>当前峰值</span>
@@ -131,13 +135,25 @@ const num = (v) => (v === null || v === undefined ? '—' : fmt(v, 6))
           </div>
         </div>
         <p class="dim dim--tight">
-          理论极限：峰值 ≈ 1.17898，超调 ≈ 0.17898。两种基准都对，但必须说清是哪一个 ——
-          相对平台是 17.9%，相对跳变幅度是 8.95%。
+          <template v-if="preset.kind === 'sawtooth'">
+            锯齿波的峰值随 N 增大而**上升**：N = 5 时 1.008、N = 60 时 1.163、N = 200 时 1.174。
+            它同样不会收敛到 1（吉布斯现象），但比方波慢得多 —— 因为锯齿波的系数按 1/k 衰减，
+            比方波的 1/(2k+1) 收得更慢。这里**不**套用方波的 1.17898。
+          </template>
+          <template v-else>
+            方波理论极限：峰值 ≈ 1.17898，超调 ≈ 0.17898。两种基准都对，但必须说清是哪一个 ——
+            相对平台是 17.9%，相对跳变幅度是 8.95%。
+          </template>
         </p>
         <p class="warn">
           <Icon name="alert" :size="11" />
-          把 N 从 1 拖到 60：峰值先降到 1.179 左右，然后**不再下降**。尖峰的位置会往跳变点靠，
-          但高度不变 —— 这就是吉布斯现象不会随项数消失的意思。
+          <template v-if="preset.kind === 'sawtooth'">
+            把 N 拖大：峰值一路上升，N = 200 时约 1.174，仍明显高于 1。超调不会消失。
+          </template>
+          <template v-else>
+            把 N 从 1 拖到 60：峰值先降到 1.179 左右，然后**不再下降**。尖峰的位置会往跳变点靠，
+            但高度不变 —— 这就是吉布斯现象不会随项数消失的意思。
+          </template>
         </p>
         <p class="dim dim--tight">
           上表的峰值是**数值采样**得到的（12001 点），只作观察，不代替 theory 里的解析结论。
