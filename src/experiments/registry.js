@@ -37,6 +37,11 @@ const experimentModules = {
     loader: () => import('./optimization/OptimizationLab.vue'),
     delay: 120,
     timeout: 20000
+  }),
+  'related-rates': defineAsyncComponent({
+    loader: () => import('./related-rates/RelatedRatesLab.vue'),
+    delay: 120,
+    timeout: 20000
   })
 }
 

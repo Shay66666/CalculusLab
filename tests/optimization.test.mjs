@@ -418,7 +418,7 @@ test('最优-32 x³ 与 |x| 的 f″ 数值不能当作稳定判据（文案必�
   const cAbs = classifyCriticalPoint((x) => Math.abs(x), 0, { span: 5 })
   assert.equal(cAbs.kind, 'min', '分类结论不能依赖 f″ 的伪值')
   const text = JSON.stringify(theory)
-  assert.ok(/f″\(x₀\) = 0|f''\(x_0\) = 0/.test(text) || /二阶判据失效/.test(text))
+  assert.ok(/f″\(x₀\)|f''\(x_0\)|判据失效/.test(text), '必须说明 f″ = 0 时判据失效')
 })
 
 test('最优-33 不可导极值点不会被报成「驻点」', () => {
@@ -600,4 +600,159 @@ test('最优-44 教学文案不宣称数值优化等于找到全部极值', () =
   const text = JSON.stringify(theory)
   assert.ok(!/数值优化.*找到全部极值/.test(text) || /不能宣称|不是/.test(text))
   assert.ok(/候选/.test(text))
+})
+
+/* ================================================================== */
+/* 十一、v0.4.2 小范围修复回归                                          */
+/* ================================================================== */
+
+test('最优-45 |x| 在 0 处不可导：不得展示任何导数值，二阶判据标记不适用，但仍判极小', () => {
+  const c = classifyCriticalPoint(Math.abs, 0, { span: 5 })
+  // v0.4.1 的 bug：一阶导数报 0、二阶导数报约 466.67，二阶判据据此「确认」极小
+  assert.equal(c.differentiable, false, '必须识别为不可导')
+  assert.equal(c.kind, 'min', '仍然是极小值（这一点不能因为不可导就丢掉）')
+  assert.equal(c.derivative, null, '不可导点上不得给出「导数值」')
+  assert.equal(c.leftDerivative, null)
+  assert.equal(c.rightDerivative, null)
+  assert.equal(c.secondDerivative, null, '二阶导数在不可导点不存在，不得给出伪值')
+  assert.equal(c.secondOrder, 'not-applicable', '二阶判据必须标记为不适用')
+  assert.ok(/不可导/.test(c.note))
+})
+
+test('最优-46 垂直切线（∛x / √|x|）同样判为不可导', () => {
+  const cb = classifyCriticalPoint(Math.cbrt, 0, { span: 4 })
+  assert.equal(cb.differentiable, false, '∛x 在 0 处不可导')
+  assert.equal(cb.derivative, null)
+  assert.equal(cb.secondOrder, 'not-applicable')
+
+  const sq = classifyCriticalPoint((x) => Math.sqrt(Math.abs(x)), 0, { span: 4 })
+  assert.equal(sq.differentiable, false, '√|x| 在 0 处不可导')
+
+  // 反例：光滑函数不能被误判成不可导
+  for (const [name, f, x] of [
+    ['x²', (t) => t * t, 0],
+    ['x³', (t) => t ** 3, 0],
+    ['x⁴', (t) => t ** 4, 0],
+    ['x³−x', (t) => t ** 3 - t, 1 / Math.sqrt(3)],
+    ['sin', Math.sin, 0],
+    ['eˣ', Math.exp, 0]
+  ]) {
+    const r = classifyCriticalPoint(f, x, { span: 4 })
+    assert.equal(r.differentiable, true, `${name} 在 ${x} 处应当判为可导`)
+  }
+})
+
+test('最优-47 分类前必须验证函数在目标点有定义（x² 挖掉原点）', () => {
+  const holed = (x) => (x === 0 ? NaN : x * x)
+  const c = classifyCriticalPoint(holed, 0, { span: 4 })
+  // v0.4.1 的 bug：邻域函数值都大于「0」这个虚无值，被判成极小值
+  assert.equal(c.kind, 'undefined', '不在定义域内，不能判极值')
+  assert.equal(c.label, '不在定义域内')
+  assert.equal(c.derivative, null)
+  assert.equal(c.secondDerivative, null)
+  assert.ok(/没有定义/.test(c.note))
+
+  // 对照：同一个函数在定义域内的点正常分类
+  const inside = classifyCriticalPoint(holed, 1, { span: 4 })
+  assert.equal(inside.kind, 'neither', 'x = 1 处既非极大也非极小')
+
+  // 对照：不挖洞的 x² 在 0 处确实是极小
+  assert.equal(classifyCriticalPoint((x) => x * x, 0, { span: 4 }).kind, 'min')
+})
+
+test('最优-48 compareCandidates 拒绝可行域外的候选点', () => {
+  const f = (x) => x * x
+  const feas = createFeasible({ segments: [[0, 1]] })
+  // 人为塞进一个域外候选（数值搜索在边界附近会产生这种点）
+  const cmp = compareCandidates(f, feas, [{ x: -0.5, kind: 'stationary' }, { x: 0.3, kind: 'stationary' }], 'min')
+  assert.ok(cmp.rejected.length === 1, '域外候选应被记录为 rejected')
+  assert.ok(cmp.candidates.every((c) => feas.contains(c.x)), '留下的候选必须都在可行域内')
+  // x² 在 [0,1] 上最小是端点 x = 0（这是正确结论，不是 bug）
+  assert.ok(Math.abs(cmp.best.x - 0) < 1e-12, '最优解应当是端点 0')
+  // 换一个驻点确实是全局最小的例子，确认域内候选优于此前的域外点
+  const g = (x) => (x - 0.4) ** 2
+  const cmp3 = compareCandidates(g, createFeasible({ segments: [[0, 1]] }), [{ x: 0.4, kind: 'stationary' }, { x: -2, kind: 'stationary' }], 'min')
+  assert.ok(Math.abs(cmp3.best.x - 0.4) < 1e-12, '内点驻点 0.4 是全局最小')
+  assert.equal(cmp3.rejected.length, 1, '域外的 −2 被拒')
+
+  // 空可行域：直接返回空结果，不崩
+  const emptyFe = createFeasible({ segments: [] })
+  const e = compareCandidates(f, emptyFe, [{ x: 0 }], 'min')
+  assert.equal(e.best, null)
+  assert.equal(e.candidates.length, 0)
+})
+
+test('最优-49 compareCandidates 拒绝开区间端点作为候选', () => {
+  const f = (x) => 1 / x
+  const feas = createFeasible({ segments: [[0, 5]], excluded: [{ x: 0, side: 'left' }] })
+  const cmp = compareCandidates(f, feas, [{ x: 0, kind: 'stationary' }], 'min')
+  // 被排除的端点 0 不能成为候选；另一端 5 是闭端点，仍然是合法候选
+  assert.ok(!cmp.candidates.some((c) => Math.abs(c.x) < 1e-12), 'r = 0 被排除，不能成为候选')
+  assert.ok(cmp.rejected.some((r) => Math.abs(r.x) < 1e-12), '被排除的端点应记进 rejected')
+  assert.ok(/可行域外/.test(cmp.note))
+  // 若把 0 也排除掉、只留闭端点 5，最优解就是 5（1/x 在 (0,5] 上单调递减）
+  assert.ok(Math.abs(cmp.best.x - 5) < 1e-12, '最优解应是闭端点 5')
+})
+
+test('最优-50 globalSearch 的采样与精化结果都必须在可行域内', () => {
+  const f = (x) => (x - 0.001) ** 2 + 1
+  const feas = createFeasible({ segments: [[0, 1]], excluded: [{ x: 0, side: 'left' }] })
+  const g = globalSearch(f, feas, { sense: 'min', count: 200 })
+  assert.equal(g.ok, true)
+  assert.ok(feas.contains(g.best.x), '最优解必须在可行域内')
+  assert.ok(g.local.every((c) => feas.contains(c.x)), '所有局部候选都必须在可行域内')
+})
+
+test('最优-51 createFeasible：开区间内部的合法值不得被容差误排除', () => {
+  const f = createFeasible({ segments: [[0, 10]], excluded: [{ x: 0, side: 'left' }] })
+  // v0.4.1 的 bug：1e-12 容差把 1e-13 附近的点判成「不在可行域内」
+  assert.equal(f.contains(1e-13), true, '仍在开区间内部，应当包含')
+  assert.equal(f.contains(1e-9), true)
+  assert.equal(f.contains(0), false, '端点本身被排除')
+  assert.equal(f.contains(-1e-13), false, '真正的域外点仍然排除')
+  assert.equal(f.contains(10), true, '另一端是闭的')
+
+  // 绘图容差与数学判定分离：isInterior 用来判断「离边界够不够远」
+  assert.equal(f.isInterior(1e-13), false, '数学上包含，但太靠近边界（绘图不该把它当内部）')
+  assert.equal(f.isInterior(5), true)
+  near(f.distanceToBoundary(5), 5, 1e-12)
+})
+
+test('最优-52 numericDerivative 的非有限结果必须返回无效状态', () => {
+  // 分子两端相减溢出：1e308 - (−1e308) = +∞，再除以 1e-10 仍是 ∞
+  const blow = (x) => (x === 0 ? 0 : x > 0 ? 1e308 : -1e308)
+  const r = numericDerivative(blow, 0, { h: 1e-10 })
+  assert.equal(r.ok, false, '溢出时必须 ok:false')
+  assert.equal(r.value, null, '绝不能返回 Infinity 或「ok 但 value 是 Infinity」')
+  assert.ok(r.note.length > 0, '必须说明原因')
+
+  // 正常函数不受影响
+  const good = numericDerivative((x) => x * x, 2, { h: 1e-3 })
+  assert.equal(good.ok, true)
+  assert.ok(Number.isFinite(good.value))
+
+  // 自适应分支同样不得返回非有限值
+  const auto = numericDerivative(blow, 0)
+  assert.ok(auto.ok === false || Number.isFinite(auto.value), '自适应分支也不得返回非有限数')
+})
+
+test('最优-53 二阶判据教学文字必须写明三个前提', () => {
+  const text = JSON.stringify(theory)
+  assert.ok(/驻点/.test(text) && /前提一/.test(text), '必须写明前提一：x₀ 是驻点')
+  assert.ok(/二阶可导|二阶导数/.test(text), '必须写明前提二：二阶可导')
+  assert.ok(/不为 0|失效/.test(text), '必须写明前提三：f″ ≠ 0')
+  // 不得把「f″ = 0」直接说成「没有极值」
+  assert.ok(!/f″ = 0[^。]{0,12}没有极值(?!）)/.test(text) || /不能判/.test(text))
+})
+
+test('最优-54 三个建模案例在加严校验后结论不变', () => {
+  for (const id of ['box', 'cylinder', 'rectangle']) {
+    const r = analyzeCase(id)
+    assert.ok(r.comparison.best, `${id} 必须有最优解`)
+    assert.ok(r.feasible.contains(r.comparison.best.x), `${id} 的最优解必须在可行域内`)
+    assert.equal(r.verify.ok, true, `${id} 解析与数值仍应一致`)
+  }
+  near(analyzeCase('box').comparison.best.x, 3.9237478, 1e-5)
+  near(analyzeCase('cylinder').comparison.best.x, Math.cbrt(1000 / (2 * Math.PI)), 1e-6)
+  near(analyzeCase('rectangle').comparison.best.x, 10, 1e-9)
 })

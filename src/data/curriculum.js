@@ -306,11 +306,11 @@ export const chapters = [
       },
       {
         slug: 'related-rates',
-        title: '相关变化率',
-        status: 'planned',
+        title: '相关变化率：两个量之间的传导',
+        status: 'ready',
         phase: 'v0.4.2',
-        summary: '两个随时间变化的量通过几何关系相连，用链式法则把变化率串起来。',
-        focus: ['链式法则', '隐函数求导', '变化率']
+        summary: '把几何或物理约束写成方程，对时间求导，已知的变化率传成未知的变化率。',
+        focus: ['链式法则', '隐函数求导', '约束方程']
       },
       {
         slug: 'accumulated-quantity',

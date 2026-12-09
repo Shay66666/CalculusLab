@@ -262,7 +262,9 @@ const bestLabel = computed(() => {
               <span class="cls__x mono">{{ problem.variable }} = {{ fmt(c.x, 4) }}</span>
               <span class="cls__kind" :class="`is-${c.kind}`">{{ c.label }}</span>
               <span class="cls__d2 mono">
-                f″ ≈ {{ c.secondDerivative === null ? '不可用' : fmt(c.secondDerivative, 3) }}
+                <template v-if="c.differentiable === false">不可导 · f″ 不适用</template>
+                <template v-else-if="c.kind === 'undefined'">不在定义域</template>
+                <template v-else>f′ ≈ {{ c.derivative === null ? '—' : fmt(c.derivative, 3) }} · f″ ≈ {{ c.secondDerivative === null ? '不可用' : fmt(c.secondDerivative, 3) }}</template>
               </span>
             </div>
           </div>
@@ -665,6 +667,11 @@ const bestLabel = computed(() => {
 .cls__kind.is-neither {
   background: var(--paper-3);
   color: var(--ink-500);
+}
+
+.cls__kind.is-undefined {
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .cls__kind.is-singular {

@@ -48,8 +48,24 @@ export function createFeasible(spec = {}) {
     .sort((p, q) => p[0] - q[0])
 
   const excluded = Array.isArray(spec.excluded) ? spec.excluded : []
+
+  // 数学容差与绘图容差必须分开（v0.4.2 修正）。
+  //
+  // 原来的实现只有一个 1e-12 的相对容差，被同时用于「判断是否包含」和「判断是否排除」，
+  // 于是开区间端点附近 1e-13 处的合法取值会被 `contains` 判成「不在可行域内」，
+  // 而它明明还在可行域的开端里面。
+  //
+  // 现在：
+  //  - `contains(x)` 用**严格的数学判据**：段内闭区间 + 端点排除（排除判定带一点
+  //    浮点余量，因为「恰好等于端点」在浮点下本来就无法可靠判断）；
+  //  - `tolerance` 只用于界面吸附 / 绘图取整，**不参与**任何数学判断。
+  const EPS_MATH = 4 * Number.EPSILON // 约 8.9e-16，只吸收浮点表示误差
   const isExcluded = (x) =>
-    excluded.some((e) => isNum(e.x) && Math.abs(x - e.x) <= 1e-12 * Math.max(1, Math.abs(e.x)))
+    excluded.some((e) => {
+      if (!isNum(e.x)) return false
+      const scaleX = Math.max(1, Math.abs(e.x))
+      return Math.abs(x - e.x) <= EPS_MATH * scaleX
+    })
 
   return {
     segments,
@@ -59,9 +75,35 @@ export function createFeasible(spec = {}) {
     get measure() {
       return segments.reduce((acc, [a, b]) => acc + (b - a), 0)
     },
+    /** 数学意义上的可行域判定：段内闭区间减去被排除的端点 */
     contains(x) {
       if (!isNum(x)) return false
-      return segments.some(([a, b]) => x >= a - 1e-12 && x <= b + 1e-12) && !isExcluded(x)
+      const inSeg = segments.some(([a, b]) => {
+        const lax = EPS_MATH * Math.max(1, Math.abs(a), Math.abs(b))
+        return x >= a - lax && x <= b + lax
+      })
+      return inSeg && !isExcluded(x)
+    },
+    /**
+     * 是否**严格在**可行域内部（离端点有肉眼可见的距离）。
+     * 只用于界面（是否显示「当前点不在可行域内」这类提示），不用于数学判定。
+     */
+    isInterior(x, margin = 1e-9) {
+      if (!isNum(x)) return false
+      return segments.some(([a, b]) => x > a + margin && x < b - margin)
+    },
+    /**
+     * 与端点 / 边界的距离（正数表示距离最近边界多远）。
+     * 供绘图层判断「要不要把这点贴到边界上画」，同样不参与数学判定。
+     */
+    distanceToBoundary(x) {
+      if (!isNum(x)) return Infinity
+      let best = Infinity
+      for (const [a, b] of segments) {
+        if (x >= a && x <= b) best = Math.min(best, x - a, b - x)
+        else best = Math.min(best, Math.abs(x - a), Math.abs(x - b))
+      }
+      return best
     },
     /** 全部端点（含段首段尾），作为「边界候选点」 */
     endpoints() {
@@ -86,10 +128,11 @@ export function createFeasible(spec = {}) {
       }
       return best
     },
-    /** 返回 x 所在的那一段 [lo,hi] */
+    /** 返回 x 所在的那一段 [lo,hi]（数学容差） */
     segmentAt(x) {
       for (const seg of segments) {
-        if (x >= seg[0] - 1e-12 && x <= seg[1] + 1e-12) return seg
+        const lax = EPS_MATH * Math.max(1, Math.abs(seg[0]), Math.abs(seg[1]))
+        if (x >= seg[0] - lax && x <= seg[1] + lax) return seg
       }
       return null
     }
@@ -120,7 +163,13 @@ export function numericDerivative(f, x, opts = {}) {
     const fp = f(x + h)
     const fm = f(x - h)
     if (!isNum(fp) || !isNum(fm)) return invalid('函数在邻域内取值不可用')
-    return { ok: true, value: (fp - fm) / (2 * h), h, note: '', method: '固定步长中心差分' }
+    const q = (fp - fm) / (2 * h)
+    // 两个有限数相减再除以极小的 h 可以溢出成 ±Infinity。
+    // 这种时候「算出来一个数」是假象：必须报无效，绝不能 ok:true。
+    if (!isNum(q)) {
+      return invalid('差商结果不是有限数（分子相减后除以过小的步长溢出），该点没有可用的数值导数')
+    }
+    return { ok: true, value: q, h, note: '', method: '固定步长中心差分' }
   }
 
   const ladder = [1e-4, 1e-5, 1e-6, 1e-7].map((k) => k * scale).filter(usable)
@@ -141,7 +190,7 @@ export function numericDerivative(f, x, opts = {}) {
     const q2 = central(h / 2)
     if (q1 === null || q2 === null) continue
     const rich = (4 * q2 - q1) / 3
-    if (!Number.isFinite(rich)) continue
+    if (!isNum(rich)) continue
     if (fallback === null) {
       fallback = rich
       fbH = h
@@ -458,6 +507,72 @@ export function findCriticalPoints(f, a, b, opts = {}) {
 /* ================================================================== */
 
 /**
+ * 判断 f 在 x 处是否可导。
+ *
+ * 判据是「同一点上的左右单侧差商是否一致」，并且要看这个差值**随步长如何变化**：
+ *  - 光滑：差值 ∝ h，步长缩小则差值跟着缩小；
+ *  - 尖角：差值是一个固定的跳跃（`|x|` 在 0 处左 −1、右 +1，差恒为 2）。
+ *
+ * 单独用「差值大小」判断会误伤：光滑函数在驻点附近左右差商本来就差 O(h·f″)，
+ * 差值绝对量可以很大，但缩小步长就会跟着变小。
+ *
+ * @returns {boolean} true 表示可导
+ */
+export function isDifferentiableAt(f, x, hBase, dl, dr) {
+  if (!isNum(x)) return false
+  const f0 = f(x)
+  if (!isNum(f0)) return false
+
+  const base = hBase > 0 ? hBase : Math.max(1, Math.abs(x)) * 1e-5
+  const gaps = []
+  const quots = []
+  for (const k of [1, 2, 4]) {
+    const h = base * k
+    if (!isNum(h) || x + h === x || x - h === x) return false
+    const fl = f(x - h)
+    const fr = f(x + h)
+    if (!isNum(fl) || !isNum(fr)) return false
+    const lq = (f0 - fl) / h
+    const rq = (fr - f0) / h
+    if (!isNum(lq) || !isNum(rq)) return false
+    gaps.push({ h, gap: Math.abs(lq - rq) })
+    quots.push(Math.max(Math.abs(lq), Math.abs(rq)))
+  }
+  // ---- 判据 0（最先看）：差商本身是否**随步长缩小而无界增长** ----
+  //
+  // 垂直切线（∛x 在 0、√x 在 0）就是这种情形：差商 ∝ h^(-2/3) 或 h^(-1/2)，
+  // 步长越细差商越大。而 ∛x 是奇函数，左右差商**恒等**，gap 一直是 0 ——
+  // 如果先看 gap 就会误判成「最光滑」。所以这条必须先判。
+  //
+  // h 缩小 4 倍（k 从 4 到 1）：可导时差商趋于有限值，比值 → 1；
+  // 垂直切线时差商按 h^(-p) 增长，比值 = 4^p > 1。
+  const quotientGrowth = quots[2] > 0 ? quots[0] / quots[2] : Infinity
+  if (quotientGrowth > 1.6) return false
+
+  if (!(gaps[0].gap > 0)) {
+    // 左右差商完全相等，且差商不随步长增长 —— 这是最光滑的情形
+    return true
+  }
+  const growth = gaps[2].gap / gaps[0].gap
+
+  // 判据 1：光滑时 gap ∝ h，h 放大 4 倍则 gap 也放大约 4 倍；尖角比值 ≈ 1。
+  // 用 1.8 作为分界（与 findCriticalPoints 里的尖角判定保持一致）。
+  if (growth >= 1.8) return true
+
+  // 另一条独立证据：可导时左右差商各自都应收敛到同一个值。
+  // 若 midpoint 处的中心差商与左右差商都对不上，更可能是不可导。
+  if (isNum(dl) && isNum(dr)) {
+    const spread = Math.abs(dl - dr)
+    const mag = Math.max(Math.abs(dl), Math.abs(dr), Number.MIN_VALUE)
+    // 差值没有随步长缩小 ⇒ 是跳跃，不是曲率
+    if (spread > 0.05 * mag && gaps[2].gap / Math.max(gaps[0].gap, Number.MIN_VALUE) < 1.8) {
+      return false
+    }
+  }
+  return false
+}
+
+/**
  * 判断临界点 x₀ 的类型。
  *
  * **必须同时用两个判据，且第二个判据不能省：**
@@ -481,6 +596,32 @@ export function classifyCriticalPoint(f, x, opts = {}) {
     return isNum(v) ? v : null
   }
 
+  // ---- 前置检查 1：该点本身必须在定义域内 ----
+  //
+  // 这是最容易漏的一步。x² 在 x = 0 处若没有定义（例如 f = x², x ≠ 0），
+  // 它的左右邻域函数值都大于「0」这个虚无值，一阶导数也看起来由负变正，
+  // 于是会被顺理成章地判成「极小值」—— 但函数在那里根本没有值。
+  const here = vAt(x)
+  if (here === null) {
+    return {
+      kind: 'undefined',
+      label: '不在定义域内',
+      firstOrder: 'not-in-domain',
+      secondOrder: 'not-applicable',
+      secondDerivative: null,
+      derivative: null,
+      leftDerivative: null,
+      rightDerivative: null,
+      differentiable: false,
+      note: `函数在 ${x} 处没有定义，谈不上极值 —— 极值点的定义要求该点本身取得到函数值。`
+    }
+  }
+
+  // ---- 前置检查 2：该点是否可导 ----
+  //
+  // 不可导点上「导数是多少」这个问题本身没有答案。中心差商在尖角处可能给出
+  // 0（|x| 在 0）、在垂直切线处可能给出一个巨大的数，这些都是**伪值**。
+  // 一旦判定不可导，就一律不展示任何导数值，也完全不用二阶判据。
   const left1 = dAt(x - h)
   const right1 = dAt(x + h)
   const mid = dAt(x)
@@ -489,14 +630,20 @@ export function classifyCriticalPoint(f, x, opts = {}) {
   const dr = right1.ok ? right1.value : null
   const dm = mid.ok ? mid.value : null
 
-  // 二阶导数（只作辅助证据，绝不作唯一依据）
-  const sd = numericSecondDerivative(f, x)
-  const d2 = sd.ok ? sd.value : null
+  const differentiable = isDifferentiableAt(f, x, h, dl, dr)
+
+  // 二阶导数（只作辅助证据，绝不作唯一依据；不可导时直接不计算）
+  const sd = differentiable ? numericSecondDerivative(f, x) : null
+  const d2 = sd && sd.ok ? sd.value : null
 
   // ---- 一阶判据 ----
   let firstOrder = 'none'
   let kind = 'unknown'
-  if (isNum(dl) && isNum(dr)) {
+  if (!differentiable) {
+    // 不可导点上「一阶导数变号」这个判据不成立（导数不存在，谈什么变号）。
+    // 直接跳到下面的「函数值直接比较」分支。
+    firstOrder = 'nondifferentiable'
+  } else if (isNum(dl) && isNum(dr)) {
     const dScale = Math.max(Math.abs(dl), Math.abs(dr), Number.MIN_VALUE)
     const leftNeg = dl < -1e-6 * dScale
     const leftPos = dl > 1e-6 * dScale
@@ -517,8 +664,9 @@ export function classifyCriticalPoint(f, x, opts = {}) {
     }
   }
 
-  // 一阶判据看不出（导数都接近 0）时，回退到函数值的直接比较
-  if (kind === 'undecided' || kind === 'unknown') {
+  // 一阶判据看不出（导数都接近 0）或该点不可导时，回退到函数值的直接比较。
+  // 这是「极值的定义」本身：邻域内函数值最大 / 最小，与可不可导无关。
+  if (kind === 'undecided' || kind === 'unknown' || !differentiable) {
     const l1 = vAt(x - h)
     const l2 = vAt(x - 2 * h)
     const r1 = vAt(x + h)
@@ -535,23 +683,27 @@ export function classifyCriticalPoint(f, x, opts = {}) {
     }
   }
 
-  // 不可导点：用函数的单调性判断（|x| 在 0 两侧都升高 ⇒ 极小）
-  if (kind === 'unknown' && (!isNum(dm) || Math.abs(dm) > 1e3 * Math.max(Math.abs(dl ?? 0), Math.abs(dr ?? 0), 1))) {
-    const l1 = vAt(x - h)
-    const r1 = vAt(x + h)
-    if (isNum(l1) && isNum(r1)) {
-      const y0 = vAt(x)
-      if (isNum(y0)) {
-        if (l1 > y0 && r1 > y0) {
-          kind = 'min'
-          firstOrder = 'nondifferentiable-corner-min'
-        } else if (l1 < y0 && r1 < y0) {
-          kind = 'max'
-          firstOrder = 'nondifferentiable-corner-max'
-        } else {
-          kind = 'neither'
-          firstOrder = 'nondifferentiable-no-extremum'
-        }
+  // 不可导点：用**函数值在邻域内是否都比该点大 / 小**来判断。
+  // 判据是极值的定义本身，不看导数 —— 因为那里根本没有导数。
+  if (kind === 'unknown' && !differentiable) {
+    const y0 = vAt(x)
+    const probes = [1, 2, 4].map((k) => ({
+      l: vAt(x - h * k),
+      r: vAt(x + h * k)
+    }))
+    const usable = probes.every((p) => isNum(p.l) && isNum(p.r))
+    if (isNum(y0) && usable) {
+      const allAbove = probes.every((p) => p.l > y0 && p.r > y0)
+      const allBelow = probes.every((p) => p.l < y0 && p.r < y0)
+      if (allAbove) {
+        kind = 'min'
+        firstOrder = 'nondifferentiable-value-min'
+      } else if (allBelow) {
+        kind = 'max'
+        firstOrder = 'nondifferentiable-value-max'
+      } else {
+        kind = 'neither'
+        firstOrder = 'nondifferentiable-no-extremum'
       }
     }
   }
@@ -559,7 +711,11 @@ export function classifyCriticalPoint(f, x, opts = {}) {
   // ---- 二阶判据（辅助，绝不作唯一依据）----
   let secondOrder = 'unknown'
   let secondNote = ''
-  if (isNum(d2)) {
+  if (!differentiable) {
+    // 不可导 ⇒ 二阶导数根本不存在，二阶判据无从谈起。
+    // 这里绝不能用一个「数值上算出来的数」假装做了判断。
+    secondOrder = 'not-applicable'
+  } else if (isNum(d2)) {
     // 「f″ 是不是 0」不能用绝对阈值，也不能只跟 f′ 的量级比。
     // 正确的参照是**这台机器在这种量级下能分辨多大的 f″**：
     //   二阶差分的噪声底 ≈ ε·|f(x)|/h²（分子是三个几乎相等的数相减）。
@@ -584,12 +740,29 @@ export function classifyCriticalPoint(f, x, opts = {}) {
     secondOrder = 'unavailable'
   }
 
-  const labels = { min: '极小值', max: '极大值', neither: '不是极值', undecided: '无法判定', unknown: '无法判定' }
+  const labels = {
+    min: '极小值',
+    max: '极大值',
+    neither: '不是极值',
+    undecided: '无法判定',
+    unknown: '无法判定',
+    undefined: '不在定义域内'
+  }
   const notes = []
   if (kind === 'neither') {
-    notes.push('一阶导数在该点两侧同号：函数在这里单调，切线虽然水平（或不存在），但没有取得极值。')
+    if (differentiable) {
+      notes.push('一阶导数在该点两侧同号：函数在这里单调，切线虽然水平，但没有取得极值。')
+    } else {
+      notes.push('函数在该点两侧的函数值一高一低，既不都比它大也不都比它小：不是极值。')
+    }
   } else if (kind === 'undecided') {
     notes.push('一阶导数在该点两侧都接近 0，靠有限采样无法判断变号情况。')
+  }
+  if (!differentiable) {
+    notes.push(
+      '函数在该点不可导（左右差商之差是固定跳跃，不随步长缩小而缩小）。' +
+        '这里**没有导数**：既不展示一阶导数，也不做二阶判据 —— 极值的判定只看邻域内的函数值。'
+    )
   }
   if (secondOrder === 'zero') {
     notes.push(
@@ -601,15 +774,19 @@ export function classifyCriticalPoint(f, x, opts = {}) {
   }
   if (secondOrder === 'unavailable') notes.push('二阶导数在该点不可用（不可导或取值失败），只能靠一阶判据。')
 
+  // 不可导点上 dl / dr / dm / d2 都是「数值上算出来的数」，不是导数。
+  // 一律不往外报，避免调用方（尤其是界面）把它们当成真的导数显示出来。
+  const expose = differentiable
   return {
     kind,
     label: labels[kind] ?? '无法判定',
     firstOrder,
     secondOrder,
-    secondDerivative: d2,
-    derivative: dm,
-    leftDerivative: dl,
-    rightDerivative: dr,
+    secondDerivative: expose ? d2 : null,
+    derivative: expose ? dm : null,
+    leftDerivative: expose ? dl : null,
+    rightDerivative: expose ? dr : null,
+    differentiable,
     note: notes.join(' ')
   }
 }
@@ -630,10 +807,22 @@ export function classifyCriticalPoint(f, x, opts = {}) {
  * @param {'min'|'max'} sense
  */
 export function compareCandidates(f, feasible, critical, sense = 'max') {
+  if (!feasible || feasible.empty) {
+    return { candidates: [], best: null, rejected: [], note: '可行域为空，没有候选点。' }
+  }
+
   const cands = []
+  const rejected = []
   const seen = new Set()
   const add = (x, source, extra = {}) => {
     if (!isNum(x)) return
+    // v0.4.2：候选点必须真的在可行域内。
+    // 数值搜索偶尔会在边界外一点点找到「驻点」（尤其是开区间的端点附近），
+    // 若不过滤，会把一个数学上不允许的取值当成最优解报出去。
+    if (!feasible.contains(x)) {
+      rejected.push({ x, source, reason: '不在可行域内' })
+      return
+    }
     const key = x.toPrecision(12)
     if (seen.has(key)) return
     seen.add(key)
@@ -670,10 +859,15 @@ export function compareCandidates(f, feasible, critical, sense = 'max') {
     notes.push(`有 ${ties.length} 个候选点取得相同的最优值，最优解不唯一。`)
   }
 
+  if (rejected.length) {
+    notes.push(`有 ${rejected.length} 个候选点落在可行域外，已排除（数值搜索在边界附近会产生这种点）。`)
+  }
+
   return {
     candidates: cands.sort((p, q) => p.x - q.x),
     best: { ...best, sense },
     ties,
+    rejected,
     note: notes.join(' ')
   }
 }
@@ -794,12 +988,20 @@ export function globalSearch(f, feasible, opts = {}) {
   for (const [a, b] of feasible.segments) total += b - a
   const local = []
 
+  const rejected = []
   for (const [a, b] of feasible.segments) {
     const m = Math.max(8, Math.round((n * (b - a)) / Math.max(total, 1e-12)))
     const xs = []
     const ys = []
     for (let i = 0; i <= m; i += 1) {
       const x = i === m ? b : a + ((b - a) * i) / m
+      // v0.4.2：采样点也必须在可行域内。
+      // 开区间端点（被 excluded 的那个）在段端仍然会被采到，必须显式排除。
+      if (!feasible.contains(x)) {
+        xs.push(x)
+        ys.push(NaN)
+        continue
+      }
       const y = f(x)
       xs.push(x)
       ys.push(isNum(y) ? y : NaN)
@@ -824,6 +1026,13 @@ export function globalSearch(f, feasible, opts = {}) {
             yr = r.y
           }
         }
+        // 精化后的点也可能落到可行域外（三分搜索不认约束），必须再校验一次
+        if (!feasible.contains(xr)) {
+          rejected.push({ x: xr, reason: '精化后落在可行域外' })
+          xr = xs[i]
+          yr = y
+          if (!feasible.contains(xr)) continue
+        }
         local.push({ x: xr, y: yr })
       }
     }
@@ -844,6 +1053,7 @@ export function globalSearch(f, feasible, opts = {}) {
     best,
     local: merged,
     sense,
+    rejected,
     note: `在 ${n} 个采样点上做密集采样 + 逐段三分搜索，得到 ${merged.length} 个局部候选。` +
       '这是数值方法，窄峰可能被漏掉。'
   }
