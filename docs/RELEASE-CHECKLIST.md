@@ -1,6 +1,10 @@
 # 发布检查清单 · v1.0.0-rc.1
 
-> 发布候选版（Release Candidate）。**未公开发布到 GitHub**，仅准备可重复执行的部署方法。
+> **状态：发布候选版（Release Candidate）**。
+> **尚未实际部署** —— 当前仓库没有 Git remote，未创建 / 连接 GitHub 仓库，
+> 因此**线上验证未进行**，不宣称正式发布成功。
+> 部署工作流已就绪，用户完成授权后按第六节执行即可。
+>
 > 验收日期：2026-12-09　基线提交：`b4d395d`（v0.7.0）
 
 ---
@@ -10,8 +14,8 @@
 | 项 | 结果 |
 | --- | --- |
 | 命令 | `npm test` |
-| 用例总数 | **779**（原 762 + 本轮 17 条验收回归） |
-| 通过 | **779** |
+| 用例总数 | **780**（原 762 + 18 条验收回归） |
+| 通过 | **780** |
 | 失败 / 跳过 / 取消 | 0 / 0 / 0 |
 | 耗时 | 约 25 s（无超时） |
 | Node | v22.23.4 |
@@ -33,7 +37,7 @@
 | `integralApps.test.mjs` | 35 | 原函数族、换元、旋转体、弧长 |
 | `seriesOde.test.mjs` | 35 | 幂级数、傅里叶、方向场、欧拉法 |
 | `multivariable.test.mjs` | 31 | 曲面、等高线、偏导、二重积分 |
-| `acceptance.test.mjs` | **17（新增）** | 本轮 7 项修复的回归 |
+| `acceptance.test.mjs` | **18** | 本轮 7 项修复的回归（关键用例直接驱动真实控制器，不用模拟数据） |
 
 ## 二、30 个实验验收状态
 
@@ -83,48 +87,105 @@
 - 中值定理检测不到相切型重根；洛必达的 `df/dg` 是手写而非自动求导；
 - 弧长在端点导数发散时从 1e-6 起采样，圆弧少算约 0.09%。
 
-## 五、浏览器与部署验证
+## 五、验证结果：本地 vs 线上
+
+### 5.1 本地验证（已完成）
 
 | 项 | 结果 |
 | --- | --- |
+| 全量测试 `npm test` | 780 条全过，0 失败 / 0 跳过 |
+| 生产构建 `npm run build` | 成功；产物 9.3 MB / 147 个资源；plotly 独立分包 |
+| 30 入口浏览器验收 | **87 项全过**（`scripts/verify-all.mjs`） |
+| 三维专项验收 | **39 项全过**（`scripts/verify-multivariable.mjs`） |
 | 桌面 1440×900 | 30 个入口全部正常 |
 | 课堂投影 1920×1080 | 无横向溢出，舞台自适应 |
 | 移动端 375×780 | 抽查 6 个入口（每章一个）无横向溢出 |
-| 深层路由刷新 | `#/lab/double-integral` 刷新后 Plotly 图正常重建 |
-| 浏览器 | 仅实测 **Chrome（Playwright bundled channel）**；Firefox / Safari **未测试** |
-| 构建 | `npm run build` 成功；产物 9.3 MB / 147 个资源；plotly 独立分包 |
-| base 路径 | `/CalculusLab/`（可用 `VITE_BASE` 覆盖）；index.html 引用 `/CalculusLab/assets/...` |
+| 深层路由刷新 | `#/lab/double-integral`、`#/lab/surface-contour` 刷新后 Plotly 重建正常 |
+| base 路径 | `/CalculusLab/`（可用 `VITE_BASE` 覆盖）；index.html 引用 `/CalculusLab/assets/…` |
 | `.nojekyll` | 已在 `public/` 并在构建产物中 |
-| 敏感信息 | 扫描 `sk-` / `ghp_` / `AIza` 等模式，**未发现** |
+| 敏感信息 | 扫描 `sk-` / `ghp_` / `AIza` 等模式，**未发现**；`node_modules`、`dist` 均在 `.gitignore` |
+| CI 工作流 | `.github/workflows/deploy.yml` 已通过 YAML 结构检查；Node 22 / `npm ci` / 测试 / 构建 / 上传 / 部署 |
+
+### 5.2 跨浏览器冒烟（`scripts/smoke-browsers.mjs`）
+
+| 引擎 | 结果 |
+| --- | --- |
+| Chromium（系统 Chrome 158） | **PASS** —— 首页 + 4 个实验 + 深层刷新全部正常 |
+| Firefox | **UNAVAILABLE** —— Playwright 的 Firefox 二进制未下载成功 |
+| WebKit | **UNAVAILABLE** —— 同上 |
+
+> 结论：**只在 Chrome / Chromium 内核上验证过**。Firefox / Safari 未验证，
+> 不作为「已支持」宣称。CI 里若需要，可在 `deploy.yml` 前加一步
+> `npx playwright install --with-deps firefox webkit` 补测。
+
+### 5.3 线上验证（**未进行**）
+
+| 项 | 状态 |
+| --- | --- |
+| GitHub 仓库 / remote | **不存在**（`git remote -v` 为空），未创建、未连接 |
+| 线上首页 | 未验证 |
+| 线上二维 / 三维实验 | 未验证 |
+| 线上深层路由刷新 | 未验证 |
+| 线上静态资源加载 | 未验证 |
+
+**原因**：本轮要求「未经用户确认，不擅自公开仓库」，且当前没有可用的远程仓库。
+因此保持 **候选版状态**，不升级为 v1.0.0、不打 tag、不声称发布成功。
 
 ### 可重复的部署方法
 
+**A. 自动部署（推荐，工作流已就绪）**
+
 ```bash
-# 1. 安装与构建
-npm ci
-npm run build                  # 产物在 dist/，base 默认为 /CalculusLab/
+# 1. 在 GitHub 上创建一个**空仓库**（不要勾选初始化 README / .gitignore）
+# 2. 本地连接远程并推送（main 分支）
+git remote add origin https://github.com/<user>/<repo>.git
+git branch -M main
+git push -u origin main
 
-# 2. 本地验证
-npx vite preview --port 4173   # 打开 http://127.0.0.1:4173/CalculusLab/
-
-# 3. 发布到 GitHub Pages（项目站点）
-#    - 仓库名不是 CalculusLab 时：VITE_BASE=/<repo>/ npm run build
-#    - 部署到用户站点根目录：VITE_BASE=/ npm run build
-#    把 dist/ 推到 gh-pages 分支，或在仓库 Settings → Pages 选择 GitHub Actions
-git subtree push --prefix dist origin gh-pages   # 或在 CI 里用 actions/deploy-pages
+# 3. 仓库 Settings → Pages → Source 选择 "GitHub Actions"
+# 4. 之后每次推送到 main，或到 Actions 页面点 "Run workflow" 手动触发，
+#    都会自动：npm ci → npm test → 按仓库名设置 VITE_BASE → build → 上传 → 部署
 ```
+
+工作流会按仓库名自动决定 `VITE_BASE`：`<user>.github.io` 用 `/`，其它仓库用 `/<repo>/`。
+
+**B. 手动部署（备用）**
+
+```bash
+npm ci
+npm run build                  # base 默认为 /CalculusLab/
+# 仓库名不同：VITE_BASE=/<repo>/ npm run build；用户站点根目录：VITE_BASE=/ npm run build
+npx vite preview --port 4173   # 本地核对 http://127.0.0.1:4173/CalculusLab/
+git subtree push --prefix dist origin gh-pages
+```
+
+**C. 线上验收清单**（部署后执行）
+
+```bash
+BASE_URL=https://<user>.github.io/<repo> node scripts/verify-all.mjs
+BASE_URL=https://<user>.github.io/<repo> node scripts/smoke-browsers.mjs
+```
+
+手工核对：首页 → 一个二维实验 → 一个三维实验 → 在深层路由（如 `#/lab/double-integral`）
+刷新页面 → 确认静态资源 200、无 404、无控制台报错。
 
 ## 六、是否达到正式发布条件
 
-**是（Release Candidate）**：
+**目前状态：Release Candidate（候选版），尚未正式发布。**
 
-- 全量 779 条测试通过，无跳过、无伪造；
-- 30 个入口 87 项浏览器验收全过，无未处理异常；
-- 7 项新问题全部修复并有回归测试；历史技术债无 P0、无 P1 残留；
-- 生产构建、base 路径、`.nojekyll`、深层刷新、敏感信息检查均通过。
+已经满足的部分：
 
-**发布前的建议动作**（不属于本轮范围）：
+- 全量 780 条测试通过，无跳过、无伪造；
+- 30 个入口 87 项浏览器验收全过，三维专项 39 项全过；
+- 7 项新问题全部修复并有回归测试（关键用例驱动真实控制器）；
+- 历史技术债无 P0、无 P1 残留；
+- 生产构建、base 路径、`.nojekyll`、深层刷新、敏感信息检查均通过；
+- 自动部署工作流已就绪，教师指南与精简版 README 已完成。
 
-1. 在 Firefox / Safari 各跑一次冒烟（当前只测了 Chrome）；
-2. 在真实 GitHub Pages 上做一次预发部署，确认 `base` 与 404 兜底；
-3. 若要让教师长期使用，建议补一份 5 分钟的课堂投屏操作说明。
+尚缺的部分（阻塞 v1.0.0）：
+
+1. **实际部署** —— 需要用户创建 GitHub 仓库并授权推送；
+2. **线上验证** —— 首页、二维、三维、深层刷新、静态资源（见 5.3）；
+3. Firefox / Safari 冒烟（当前环境二进制不可用，属可选）。
+
+上述 1、2 完成并通过线上验收后，才升级版本号至 `v1.0.0`、打 tag 并生成正式发布包。

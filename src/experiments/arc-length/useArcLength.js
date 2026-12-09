@@ -15,6 +15,8 @@ import {
 import { presetById, presets } from './presets.js'
 
 export const STORAGE_KEY = 'calculus-lab:arc-length:v1'
+/** 分割数上限：滑块、setSegments、ratio 判据必须共用同一个常量 */
+export const MAX_SEGMENTS = 400
 
 export const META = {
   title: '弧长与旋转曲面面积',
@@ -60,7 +62,8 @@ export function useArcLength() {
     const f = preset.value.f
     const n = segments.value
     // 分割数已顶到上限时不再谈「再加密一倍」
-    if (n * 2 > 400) return { ratio: null, note: '已到最大分割数 400，无法再加密一倍' }
+    // 「再加密一倍」意味着要算 n×2 段；n×2 超过上限时这个对照根本做不出来
+    if (n * 2 > MAX_SEGMENTS) return { ratio: null, note: `已到最大分割数 ${MAX_SEGMENTS}，无法再加密一倍` }
     const e1 = polylineLength(f, a.value, b.value, n)
     const e2 = polylineLength(f, a.value, b.value, n * 2)
     const L = exact.value.length
@@ -150,7 +153,7 @@ export function useArcLength() {
   }
   function setSegments(v) {
     const n = Math.round(Number(v))
-    if (Number.isFinite(n)) segments.value = Math.min(400, Math.max(1, n))
+    if (Number.isFinite(n)) segments.value = Math.min(MAX_SEGMENTS, Math.max(1, n))
   }
 
   const bounds = computed(() => {
@@ -189,7 +192,7 @@ export function useArcLength() {
       a.value = p.a
       b.value = p.b
     }
-    if (Number.isFinite(Number(saved.segments))) segments.value = Math.min(400, Math.max(1, Number(saved.segments)))
+    if (Number.isFinite(Number(saved.segments))) segments.value = Math.min(MAX_SEGMENTS, Math.max(1, Number(saved.segments)))
     suppress = false
     return true
   }
@@ -215,6 +218,7 @@ export function useArcLength() {
     setB,
     bounds,
     segments,
+    MAX_SEGMENTS,
     setSegments,
     exact,
     surface,

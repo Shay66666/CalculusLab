@@ -1,82 +1,89 @@
-# Calculus Lab v1.0.0-rc.1 审查包
+# Calculus Lab v1.0.0-rc.1 审查包（发布准备）
 
-> 主题：**集中验收（Release Candidate）**
-> 基线：`b4d395d`（v0.7.0）
-> 9 个章节、30 个教学实验全部上线。本轮**停止新增功能**，只做验收、修复与文档收尾。
+> 主题：**发布前收尾 + GitHub Pages 自动部署 + 教师交付材料**
+> 基线：`80737f2`（v1.0.0-rc.1 集中验收）
+> **状态：仍是候选版。未实际部署 —— 当前仓库没有 Git remote，未创建 / 连接 GitHub 仓库。**
 
-## 一、全量测试
+## 一、发布前收尾
 
 | 项 | 结果 |
 | --- | --- |
-| `npm test` | **779 条，全部通过**，0 失败 / 0 跳过 / 0 超时 |
-| 耗时 | 约 25 s（Node v22.23.4） |
-| 生产构建 | 成功，产物 9.3 MB / 147 个资源，plotly 独立分包 |
+| Playwright 入依赖 | `devDependencies.playwright ^1.65.2`，锁文件同步，测试可复现 |
+| 验收测试改造 | 关键回归改为**直接驱动真实控制器**（网格上限、mesh3d intensity、弧长触顶），不再用模拟数据 |
+| README 精简 | 2401 行 → 约 230 行；旧版全文归档为 `docs/HISTORY.md` |
+| 离线承诺修正 | README / 教师指南 / 首页统一写明「纯前端 ≠ 支持离线，断网刷新会失败」 |
+| 跨浏览器冒烟 | 新增 `scripts/smoke-browsers.mjs`：**Chromium PASS 5/5**；Firefox / WebKit 二进制不可用（如实记录） |
 
-762 条历史 + 17 条本轮验收回归。**未删除任何测试，未放宽任何断言的数学口径。**
+**顺带修掉的隐患**：弧长分割数上限在 `ratio` 判据里写死 400、滑块上限却是 200，两者不一致；
+现统一为 `MAX_SEGMENTS = 400`，并把「触顶」定义为「n×2 超过上限、做不出倍率对照」。
 
-## 二、本轮修复（7 项）
+## 二、测试与验收（本地）
 
-| # | 问题 | 修复 |
-| --- | --- | --- |
-| 1 | `contourLines` 等值线压在网格线上时整条漏画 | 求交判据改闭区间比较；「整条边落在 level 上」单独成段。`f=x, level=0, 9×9` 现给出完整 x=0；鞍面零等值线恢复 |
-| 2 | 二重积分声明上限 1200，实际允许 40×40=1600 | 统一 `MAX_CELLS=1200` / `MAX_PER_AXIS=34`，控制器、状态恢复、计算、滑块共用；界面显示「计算 N 块 / 绘制 M 块」 |
-| 3 | `mesh3d` 的 intensity 只有顶点数的 1/8 | 每个顶点一个颜色值，正负柱体颜色与几何一致 |
-| 4 | `doubleIntegral({n:NaN})` / `riemann2D(NaN)` 返回 ok:true | 参数校验：n ≥ 2、分割数 ≥ 1 的有限数 |
-| 5 | 有采样点无定义时把跳过区域的残值当积分 | `ok:false`，`signed/absolute` 置 null；二重积分与弧长面板显示「不可用」 |
-| 6 | `numericPartial` 接受非法步长 / 非有限结果 | 步长必须有限正数；求值非有限、步长不可分辨时返回 null |
-| 7 | 触到上限仍声称「细化一倍」 | 二重积分返回 `capped`；弧长 n > 200 时不给倍数；「4 倍」改写为**渐近**规律 |
-
-## 三、历史技术债分级
-
-A-01 ~ A-50 全部复查：**无 P0**；顺带修掉 2 条 P1（模板里 32 处未渲染的 `**加粗**`、
-过时的「阶段一 / 待开发」文案）；其余为 P2（极端参数、通用算法局限、额外功能），
-保留为已知限制，不阻塞发布。
-
-## 四、全平台浏览器验收
-
-`scripts/verify-all.mjs`：**30 个入口 + 交互 + 刷新 + 移动端 = 87 项全过**。
-三维三个实验另跑 `scripts/verify-multivariable.mjs`（39 项全过，含 Plotly 加载与失败提示）。
-
-| 布局 | 结果 |
+| 项 | 结果 |
 | --- | --- |
-| 桌面 1440×900 | 30 个入口全部正常 |
-| 课堂投影 1920×1080 | 无横向溢出，舞台自适应 |
-| 移动端 375×780 | 抽查 6 个入口无横向溢出 |
-| 深层刷新 | `#/lab/double-integral` 刷新后 Plotly 重建正常 |
-| 浏览器 | 仅实测 **Chrome**；Firefox / Safari **未测试** |
+| `npm test` | **780 条全过**，0 失败 / 0 跳过 |
+| `npm run build` | 成功，9.3 MB / 147 资源，plotly 独立分包，`.nojekyll` 随产物 |
+| `scripts/verify-all.mjs` | **87 项全过**（30 个入口 + 交互 + 刷新 + 移动端） |
+| `scripts/verify-multivariable.mjs` | **39 项全过** |
+| `scripts/smoke-browsers.mjs` | Chromium 5/5；Firefox / WebKit 不可用 |
 
-## 五、部署准备
+## 三、GitHub Pages 自动部署
 
-- base 默认 `/CalculusLab/`，可用 `VITE_BASE` 覆盖；index.html 引用绝对前缀；
-- `public/.nojekyll` 已随构建进入产物；
-- 扫描 `sk-` / `ghp_` / `AIza` 等模式，**未发现敏感信息**；
-- 部署步骤写入 `README.md` 与 `docs/RELEASE-CHECKLIST.md`，可重复执行。
+新增 `.github/workflows/deploy.yml`：
 
-**本轮只准备发布候选版，未公开发布到 GitHub。**
+- Node.js 22，`npm ci` 安装，先跑 `npm test`；
+- 按仓库名自动推导 `VITE_BASE`（用户站点 `/`，其它仓库 `/<repo>/`）；
+- 构建后校验 `dist/index.html` 与 `dist/.nojekyll` 存在；
+- `actions/configure-pages` → `upload-pages-artifact` → `deploy-pages`；
+- 触发：推送 `main` + `workflow_dispatch` 手动触发；`concurrency: pages` 防并发。
+- 权限最小化：`contents: read` / `pages: write` / `id-token: write`；
+- `.gitignore` 已排除 `node_modules/`、`dist/`，工作流与产物中无任何密钥。
 
-## 六、怎么复现
+**未执行**：仓库不存在，无法推送、无法触发部署。
+
+## 四、教师交付材料
+
+新增 `docs/TEACHER-GUIDE.md`：打开方式、9 章 30 实验与课时建议、操作要点、
+5 分钟课堂演示串联（切线 → 导函数联动 → 极值 → 拐点 → 黎曼和 → 基本定理）、
+浏览器要求、已知限制、离线说明、常见问题。
+
+## 五、未完成事项（阻塞 v1.0.0）
+
+1. **创建 GitHub 仓库并授权推送**（当前 `git remote -v` 为空）；
+2. **线上验证**：首页、二维、三维、深层路由刷新、静态资源加载；
+3. （可选）Firefox / Safari 冒烟。
+
+完成后才升级版本号至 `v1.0.0`、打 tag、生成正式发布包。
+
+### 用户需要做的三件事
+
+```bash
+# 1. 在 GitHub 上创建空仓库（不要初始化 README），然后：
+git remote add origin https://github.com/<user>/<repo>.git
+git branch -M main
+git push -u origin main
+
+# 2. 仓库 Settings → Pages → Source 选择 "GitHub Actions"
+
+# 3. 部署完成后做线上验收：
+BASE_URL=https://<user>.github.io/<repo> node scripts/verify-all.mjs
+BASE_URL=https://<user>.github.io/<repo> node scripts/smoke-browsers.mjs
+```
+
+## 六、怎么复现本地验证
 
 ```bash
 npm ci
-npm test                                    # 779 条
+npm test
 npm run build
 npx vite preview --port 4173
 BASE_URL=http://127.0.0.1:4173 node scripts/verify-all.mjs
 BASE_URL=http://127.0.0.1:4173 node scripts/verify-multivariable.mjs
+BASE_URL=http://127.0.0.1:4173 node scripts/smoke-browsers.mjs
 ```
 
-## 七、交付物
+## 七、结论
 
-| 文件 | 说明 |
-| --- | --- |
-| `docs/RELEASE-CHECKLIST.md` | 发布检查清单（测试结果、30 实验状态、修复、限制、浏览器与部署、发布结论） |
-| `tests/acceptance.test.mjs` | 本轮 17 条验收回归 |
-| `scripts/verify-all.mjs` | 30 入口全平台验收脚本 |
-| `README.md` | 新增「教师怎么用」「部署到 GitHub Pages」 |
-| `AGENTS.md` | 新增冻结期规则 |
-| `PROGRESS.md` / `ROADMAP.md` / `FINAL-ACCEPTANCE.md` | 同步 v1.0.0-rc.1 状态 |
-
-## 八、发布条件结论
-
-**达到 Release Candidate 条件。** 发布前建议：Firefox / Safari 各跑一次冒烟；
-在真实 GitHub Pages 上做一次预发；补一份 5 分钟课堂投屏说明。
+**本地验证全部通过，自动部署已就绪，教师材料已齐备。**
+**但线上验证未进行，因此不升级为 v1.0.0、不打 tag、不声称发布成功。**
+详情见 `docs/RELEASE-CHECKLIST.md`（第五节区分本地 / 线上，第六节列出阻塞项）。

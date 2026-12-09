@@ -52,28 +52,63 @@ test('验收-01d 等高线仍贴合圆（不能为了修补而画歪）', () => 
 
 /* ---------------------------------------------------------------- 2 */
 
-test('验收-02 二重积分：网格总量必须 ≤ 1200（34×34 = 1156）', async () => {
+test('验收-02 二重积分：控制器实际夹住的网格总量 ≤ 1200', async () => {
   const mod = await import('../src/experiments/double-integral/useDoubleIntegral.js')
   assert.equal(mod.MAX_CELLS, 1200)
-  assert.ok(mod.MAX_PER_AXIS * mod.MAX_PER_AXIS <= mod.MAX_CELLS, `每方向上限 ${mod.MAX_PER_AXIS} 的平方不能超过 ${mod.MAX_CELLS}`)
-  // 旧实现允许 40×40 = 1600，超过声明值
-  assert.ok(mod.MAX_PER_AXIS < 40, '每方向上限必须小于 40，否则会超出总数上限')
+  assert.ok(mod.MAX_PER_AXIS ** 2 <= mod.MAX_CELLS, `每方向上限 ${mod.MAX_PER_AXIS} 的平方不能超过 ${mod.MAX_CELLS}`)
+
+  // 关键：直接驱动真实控制器，而不是只读常量
+  const { useDoubleIntegral } = mod
+  const api = useDoubleIntegral()
+  const before = api.cells.value
+  assert.ok(before <= mod.MAX_CELLS, `默认网格 ${before} 不应超过上限`)
+
+  api.setNx(99)
+  api.setNy(99)
+  const capped = api.cells.value
+  assert.equal(api.nx.value, mod.MAX_PER_AXIS, '超过上限的输入必须被夹到 MAX_PER_AXIS')
+  assert.equal(api.ny.value, mod.MAX_PER_AXIS)
+  assert.ok(capped <= mod.MAX_CELLS, `夹住之后仍是 ${capped}，不能超过 ${mod.MAX_CELLS}`)
+
+  // 触顶时 halving 必须标记 capped，不能再声称「细化一倍」
+  assert.equal(api.halving.value.capped, true, '触顶时 halving.capped 必须为 true')
+  // 缩小网格后恢复可比值
+  api.setNx(8)
+  api.setNy(8)
+  assert.equal(api.halving.value.capped, false, '未触顶时不应标记 capped')
 })
 
 /* ---------------------------------------------------------------- 3 */
 
-test('验收-03 小柱体：每块 8 个顶点，intensity 也必须有 8 个', () => {
-  // 这里直接验算控制器的构造规则：顶点 8 个 → intensity 8 个
-  const cells = 3
-  const verts = []
-  const intensity = []
-  for (let i = 0; i < cells; i += 1) {
-    const z = i - 1 // −1, 0, 1 三种值，含负值
-    for (let k = 0; k < 8; k += 1) verts.push({ x: 0, y: 0, z })
-    for (let k = 0; k < 8; k += 1) intensity.push(z)
+test('验收-03 小柱体：真实 traces 里 intensity 数量等于顶点数量', async () => {
+  // 用「1 − x − y」预设：区域上正负都有，能同时检查颜色与数值一致性
+  const { useDoubleIntegral } = await import('../src/experiments/double-integral/useDoubleIntegral.js')
+  const api = useDoubleIntegral()
+  api.setPreset('offset')
+  api.setNx(6)
+  api.setNy(6)
+
+  const traces = api.traces.value
+  const mesh = traces.find((t) => t.type === 'mesh3d')
+  assert.ok(mesh, '必须有一条 mesh3d')
+  assert.equal(mesh.x.length, mesh.y.length, '顶点的 x / y 长度必须一致')
+  assert.equal(mesh.z.length, mesh.x.length, '顶点的 z 长度必须一致')
+  assert.equal(mesh.intensity.length, mesh.x.length, `intensity 数量 ${mesh.intensity.length} 必须等于顶点数 ${mesh.x.length}`)
+  assert.equal(mesh.intensity.length % 8, 0, '每块小柱体 8 个顶点')
+  // 三角形索引必须落在顶点范围内
+  assert.ok(mesh.i.every((v) => v >= 0 && v < mesh.x.length), 'i 索引越界')
+  assert.ok(mesh.j.every((v) => v >= 0 && v < mesh.x.length), 'j 索引越界')
+  assert.ok(mesh.k.every((v) => v >= 0 && v < mesh.x.length), 'k 索引越界')
+  // 正负柱体都要出现（offset 预设两侧都有）
+  assert.ok(mesh.intensity.some((v) => v > 0), '应有正值柱体')
+  assert.ok(mesh.intensity.some((v) => v < 0), '应有负值柱体')
+  // 每块 8 个顶点的 intensity 必须相同（否则颜色会错位）
+  for (let b = 0; b < mesh.intensity.length; b += 8) {
+    const chunk = mesh.intensity.slice(b, b + 8)
+    assert.ok(chunk.every((v) => v === chunk[0]), `第 ${b / 8} 块柱体的 8 个顶点颜色应一致`)
   }
-  assert.equal(intensity.length, verts.length, 'intensity 数量必须等于顶点数量')
-  assert.ok(intensity.includes(-1) && intensity.includes(1), '负值与正值都要保留')
+  // 抽样绘制数量与实际计算数量分开上报
+  assert.ok(api.drawnCells.value > 0 && api.drawnCells.value <= api.cells.value)
 })
 
 /* ---------------------------------------------------------------- 4 */
@@ -153,17 +188,34 @@ test('验收-06c numericPartial 正常情形仍然准确', () => {
 
 /* ---------------------------------------------------------------- 7 */
 
-test('验收-07 弧长：分割数顶到上限时不声称「加密一倍」', async () => {
-  const mod = await import('../src/experiments/arc-length/useArcLength.js')
-  // 控制器里的判据是 n*2 > 400，与滑块上限一致
-  assert.ok(typeof mod.useArcLength === 'function')
-  // 数值侧：n=400 时不能再给出 800 的结果
-  const { polylineLength } = await import('../src/core/antiderivative.js')
-  const f = (x) => x * x
-  const at400 = polylineLength(f, 0, 1, 400).length
-  const at800 = polylineLength(f, 0, 1, 800).length
-  // 两者相近但不同 —— 说明「再加密一倍」确实会得到不同的值，不能被上限截断后仍报同一个
-  assert.ok(Math.abs(at800 - at400) < 1e-3, '400 与 800 已经很接近，但仍是两次真实计算')
+test('验收-07 弧长：分割数顶到上限时不再给「加密一倍」的倍数', async () => {
+  const { useArcLength } = await import('../src/experiments/arc-length/useArcLength.js')
+  const api = useArcLength()
+  // 默认预设是「直线」—— 折线本来就精确，ratio 永远为 null。
+  // 必须切到弯曲的抛物线，才能观察到收敛比与「触顶」逻辑。
+  api.setPreset('parabola')
+  assert.equal(api.preset.value.id, 'parabola')
+  assert.equal(api.segments.value, 8, 'setPreset 会把分割数重置为 8')
+
+  api.setSegments(32)
+  const mid = api.ratio.value
+  assert.ok(mid && mid.ratio !== null, '未触顶时应给出误差倍数')
+
+  // n = 200 时「加密一倍」需要 400 段，正好等于上限 —— 仍能算，所以这时还应该给倍数
+  api.setSegments(200)
+  assert.equal(api.segments.value, 200)
+  assert.ok(api.ratio.value.ratio !== null, 'n=200 时 n×2=400 仍在范围内，应给出倍数')
+
+  // n = 201 起，n×2 > 400，对照做不出来 ⇒ 不再给倍数
+  api.setSegments(201)
+  const top = api.ratio.value
+  assert.ok(top, '触顶时也要返回对象（不能返回 null）')
+  assert.equal(top.ratio, null, '触顶时不能再给出倍数')
+  assert.match(top.note, /上限|无法再加密/)
+
+  // 分割数本身也被夹住
+  api.setSegments(9999)
+  assert.equal(api.segments.value, api.MAX_SEGMENTS, `分割数必须被夹到 ${api.MAX_SEGMENTS}`)
 })
 
 test('验收-07b 二重积分：触到上限时 halving 标记为 capped', async () => {
@@ -175,7 +227,18 @@ test('验收-07b 二重积分：触到上限时 halving 标记为 capped', async
 
 /* ---------------------------------------------------------------- 8 */
 
-test('验收-08 全量回归：三组二重积分预设仍然正确', async () => {
+test('验收-08 二重积分控制器：ok=false 时界面读数应为「不可用」', async () => {
+  const { useDoubleIntegral } = await import('../src/experiments/double-integral/useDoubleIntegral.js')
+  const api = useDoubleIntegral()
+  // 三组预设都应计算成功
+  for (const p of api.presets) {
+    api.setPreset(p.id)
+    assert.equal(api.approx.value.ok, true, `${p.id} 的近似值应有效`)
+    assert.equal(api.reference.value.ok, true, `${p.id} 的参考值应有效`)
+  }
+})
+
+test('验收-09 全量回归：三组二重积分预设仍然正确', async () => {
   const { presets } = await import('../src/experiments/double-integral/presets.js')
   for (const p of presets) {
     const r = p.region

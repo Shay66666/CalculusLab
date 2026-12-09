@@ -2,6 +2,49 @@
 
 ---
 
+## v1.0.0-rc.1 收尾 · 发布准备
+
+**日期**：2026-12-09　**基线**：`80737f2`（v1.0.0-rc.1 集中验收）
+
+### 做了什么
+
+| 项 | 结果 |
+| --- | --- |
+| Playwright 入依赖 | `devDependencies.playwright ^1.65.2`，`package-lock.json` 同步（测试可复现） |
+| 验收测试改造 | 关键回归改为**直接驱动真实控制器**（网格上限、mesh3d intensity、弧长触顶） |
+| README 精简 | 2401 行 → 约 230 行；旧版全文归档到 `docs/HISTORY.md` |
+| 离线承诺修正 | README / 教师指南 / 首页统一改为「纯前端 ≠ 支持离线，断网刷新会失败」 |
+| 跨浏览器冒烟 | 新增 `scripts/smoke-browsers.mjs`；Chromium PASS，Firefox / WebKit 二进制不可用（如实记录） |
+| 自动部署 | 新增 `.github/workflows/deploy.yml`（Node 22 / npm ci / 测试 / 按仓库名算 VITE_BASE / 构建 / 上传 / 部署） |
+| 教师材料 | 新增 `docs/TEACHER-GUIDE.md` |
+| 发布清单 | `docs/RELEASE-CHECKLIST.md` 明确区分**本地验证**与**线上验证（未进行）** |
+
+### 顺带修掉的隐患
+
+- 弧长分割数上限：`ratio` 判据写死 400、滑块上限 200，两者不一致 → 统一为 `MAX_SEGMENTS = 400`；
+  「触顶」判据改为「再加密一倍做不出来」，即 `n × 2 > MAX_SEGMENTS`。
+- 二重积分 `MAX_PER_AXIS` 与 `MAX_CELLS` 的关系现在由测试直接驱动控制器验证。
+
+### 测试
+
+| 项 | 数字 |
+| --- | --- |
+| 全量 `npm test` | **780 条全过**（+1，验收测试从 17 → 18） |
+| 全平台验收 | 87 项全过 |
+| 三维专项验收 | 39 项全过 |
+| 跨浏览器冒烟 | Chromium 5/5；Firefox / WebKit 不可用 |
+
+### 未完成（阻塞 v1.0.0）
+
+**没有 Git remote，未创建 / 连接 GitHub 仓库 ⇒ 未部署、未做线上验证。**
+因此保持候选版状态，不升级版本号、不打 tag。部署步骤与线上验收清单见
+`docs/RELEASE-CHECKLIST.md` 第五、六节。
+
+---
+
+
+---
+
 ## v1.0.0-rc.1 · 集中验收（发布候选）
 
 **日期**：2026-12-09　**基线**：`b4d395d`（v0.7.0）

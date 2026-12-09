@@ -86,7 +86,7 @@ const boundNote = computed(() => {
         </div>
         <div class="row">
           <span class="mono label">n</span>
-          <input class="range" type="range" min="1" max="200" step="1" :value="segments" @input="setSegments(Number($event.target.value))" />
+          <input class="range" type="range" min="1" :max="api.MAX_SEGMENTS" step="1" :value="segments" @input="setSegments(Number($event.target.value))" />
           <span class="mono val">{{ segments }}</span>
         </div>
         <div class="row checks">

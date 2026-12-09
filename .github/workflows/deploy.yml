@@ -1,0 +1,85 @@
+# GitHub Pages 自动部署
+#
+# 每次推送到 main 或手动触发时：安装依赖 → 生产构建 → 上传 dist → 部署到 Pages。
+# 关键点：
+#   * VITE_BASE 由仓库名推导（项目站点是 /<repo>/，用户站点是 /）；
+#   * hash 路由（#/lab/...）由前端自己处理，静态托管不需要 404 兜底；
+#   * .nojekyll 由 public/ 随构建产物一起输出，保证 _ 开头的资源不被过滤。
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# 最小权限：只给 Pages 部署需要的三项
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# 同一时间只跑一个部署；新的推送取消排队中的旧任务
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run full test suite
+        run: npm test
+
+      - name: Compute VITE_BASE
+        id: base
+        # 仓库名就是 GitHub 仓库名；用户站点（<user>.github.io）要部署在根路径
+        run: |
+          REPO_NAME="${GITHUB_REPOSITORY#*/}"
+          if [ "$REPO_NAME" = "${GITHUB_REPOSITORY_OWNER}.github.io" ]; then
+            echo "base=/" >> "$GITHUB_OUTPUT"
+          else
+            echo "base=/${REPO_NAME}/" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build
+        env:
+          VITE_BASE: ${{ steps.base.outputs.base }}
+        run: npm run build
+
+      - name: Verify build output
+        run: |
+          test -f dist/index.html || { echo "dist/index.html 缺失"; exit 1; }
+          test -f dist/.nojekyll || { echo "dist/.nojekyll 缺失"; exit 1; }
+          ls dist/assets | head -5
+          echo "VITE_BASE = ${{ steps.base.outputs.base }}"
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
