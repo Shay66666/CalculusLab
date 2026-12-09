@@ -25,10 +25,12 @@ import {
   sampleValues,
   secantQuotient,
   sweepQuotient,
-  symbolicDerivative
+  symbolicDerivative,
+  withPatch
 } from '../src/core/differentiation.js'
 import { compileExpression, createEvaluator } from '../src/core/expression.js'
 import { presets } from '../src/experiments/derivative/presets.js'
+import { theory } from '../src/experiments/derivative/theory.js'
 
 const REL = 1e-9
 
@@ -978,4 +980,134 @@ test('导数-108 预设的 breaks 必须真的落在不可导或未定义的点�
       assert.ok(ok, `预设 ${p.id} 的断点 ${b} 被判为 ${c.status}/${c.reason}`)
     }
   }
+})
+
+/* ================================================================== */
+/* 十一、v0.4.0 开发前的六条小范围修复（#109–#120）                    */
+/* ================================================================== */
+
+test('导数-109 补定义只作用于 x === patch.x 这一个点，邻点保持原函数的取值', () => {
+  // (1) 原函数在邻点有值：补定义不得把这些点改成补定义值
+  const raw = (x) => (x === 0 ? NaN : x * x * Math.sin(1 / x))
+  const g = withPatch(raw, { x: 0, y: 0 })
+  assert.equal(g(0), 0, '补定义点上必须取补定义值')
+  for (const dx of [5e-13, -5e-13, 1e-12, -1e-12, 1e-9, 1e-6]) {
+    const v = g(dx)
+    assert.equal(
+      v,
+      raw(dx),
+      `x = ${dx} 必须保持原函数取值（补定义不是给一段区间赋值），实际得到 ${v}`
+    )
+  }
+
+  // (2) 原函数在邻点无定义：补定义之后这些点仍然必须无定义
+  const logRaw = (x) => (x > 0 ? Math.log(x) : NaN)
+  const h = withPatch(logRaw, { x: 0, y: 0 })
+  assert.equal(h(0), 0)
+  for (const dx of [-5e-13, -1e-12, -1e-9]) {
+    assert.ok(Number.isNaN(h(dx)), `x = ${dx} 不在 ln x 的定义域内，补定义不得把它变成有值`)
+  }
+})
+
+test('导数-110 补定义在 |x| 很大时也精确命中该点，不会被 ulp 吃掉', () => {
+  // x = 1e6 时 ulp ≈ 1.16e-10，比旧实现的 1e-12 容差大两个数量级：
+  // 用 |x − patch.x| < 1e-12 永远命中不了，而 x === patch.x 一定命中。
+  const raw = (x) => x
+  const g = withPatch(raw, { x: 1e6, y: -1 })
+  assert.equal(g(1e6), -1)
+  assert.equal(g(1e6 + 1e-9), 1e6 + 1e-9)
+  assert.equal(g(1e6 - 1e-9), 1e6 - 1e-9)
+})
+
+test('导数-111 无效的补定义参数不改变原函数', () => {
+  const raw = (x) => x * x
+  assert.equal(withPatch(raw, null)(3), 9)
+  assert.equal(withPatch(raw, { x: NaN, y: 0 })(3), 9)
+  assert.equal(withPatch(raw, { x: 0, y: Infinity })(3), 9)
+  assert.equal(withPatch(null, { x: 0, y: 0 }), null)
+})
+
+test('导数-112 补定义包装后的函数在 0 处仍可导，且 f′(0) = 0', () => {
+  const raw = (x) => (x === 0 ? NaN : x * x * Math.sin(1 / x))
+  const g = withPatch(raw, { x: 0, y: 0 })
+  const c = classifyPoint(g, 0)
+  assert.equal(c.status, 'differentiable')
+  near(c.derivative, 0, 1e-6)
+})
+
+test('导数-113 1e9 + x 的导函数恒为 1 且连续（旧实现误判为不连续）', () => {
+  const f = (x) => 1e9 + x
+  const r = checkDerivativeContinuity(f, 0, 1)
+  assert.notEqual(r.continuous, false, `不得判为不连续，实际 deviation=${r.deviation}`)
+  assert.equal(r.continuous, true)
+})
+
+test('导数-114 tanh(1e6·x) 的导函数连续（旧实现误判为不连续）', () => {
+  const f = (x) => Math.tanh(1e6 * x)
+  const r = checkDerivativeContinuity(f, 0, 1e6)
+  assert.notEqual(r.continuous, false)
+  assert.equal(r.continuous, true)
+})
+
+test('导数-115 x²·sin(1/x) 的导函数在 0 处判为不连续', () => {
+  const f = (x) => (x === 0 ? 0 : x * x * Math.sin(1 / x))
+  const r = checkDerivativeContinuity(f, 0, 0)
+  assert.equal(r.continuous, false)
+})
+
+test('导数-116 无法可靠判断时返回 null，不得直接判为不连续', () => {
+  // 分辨率不足：x ± d 在双精度下等于 x
+  const r1 = checkDerivativeContinuity((x) => 1e16 + x, 0, 1)
+  assert.equal(r1.continuous, null)
+  assert.ok(typeof r1.note === 'string' && r1.note.length > 0)
+
+  // 参数无效
+  assert.equal(checkDerivativeContinuity((x) => x, NaN, 1).continuous, null)
+  assert.equal(checkDerivativeContinuity((x) => x, 0, NaN).continuous, null)
+
+  // 定义域受限：函数在邻域里根本取不到值
+  const r2 = checkDerivativeContinuity((x) => (x > 0 ? Math.log(x) : NaN), 0.5, 2)
+  assert.ok(r2.continuous === null || r2.continuous === true, `实际 ${r2.continuous}`)
+})
+
+test('导数-117 1 + 1e-6·|x| 在 0 处是尖角，不能被函数值量级抬宽容差', () => {
+  const c = classifyPoint((x) => 1 + 1e-6 * Math.abs(x), 0)
+  assert.equal(c.status, 'not-differentiable')
+  assert.equal(c.reason, 'corner')
+  assert.equal(c.derivative, null)
+  near(c.left, -1e-6, 1e-11)
+  near(c.right, 1e-6, 1e-11)
+})
+
+test('导数-118 f(x) = x 在 1e16 处是「浮点分辨率不足」，不是孤立点', () => {
+  const c = classifyPoint((x) => x, 1e16)
+  assert.equal(c.status, 'uncertain')
+  assert.equal(c.reason, 'resolution-limited')
+  assert.equal(c.derivative, null)
+  assert.ok(c.notes.some((n) => n.includes('分辨率')))
+  assert.ok(c.notes.some((n) => n.includes('不是数学上的孤立点')))
+})
+
+test('导数-119 log(x) 的解析导数只在 x > 0 时给出，不越界外推', () => {
+  const p = presets.find((v) => v.id === 'logarithm')
+  assert.ok(p, '必须存在 logarithm 预设')
+  assert.equal(p.exactDf(2), 0.5)
+  for (const x of [0, -1, -3]) {
+    assert.ok(
+      !Number.isFinite(p.exactDf(x)),
+      `x = ${x} 不在 ln x 的定义域内，不得返回解析导数，实际 ${p.exactDf(x)}`
+    )
+  }
+  assert.ok(p.exactDfTex.includes('x>0'), '解析导数公式必须标明定义域 x > 0')
+})
+
+test('导数-120 二阶误差「缩小 100 倍」的表述必须带上成立条件', () => {
+  const flat = JSON.stringify(theory)
+  assert.ok(flat.includes('f″(x₀) ≠ 0') || flat.includes('f″(x₀) = 0'), '必须说明二阶项是否为 0 的影响')
+  assert.ok(flat.includes('渐近'), '必须说明「已进入渐近范围」这一前提')
+  // 不允许出现不带条件的断言
+  assert.ok(
+    !flat.includes('误差应大约缩小 100 倍'),
+    '不得保留「误差应大约缩小 100 倍」这种无条件断言'
+  )
 })

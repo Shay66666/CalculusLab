@@ -25,7 +25,8 @@ import {
   sweepQuotient,
   symbolicDerivative,
   sampleDerivative,
-  sampleValues
+  sampleValues,
+  withPatch
 } from '@/core/differentiation'
 import { sampleCurve } from '@/core/analysis'
 import { compileExpression, createEvaluator } from '@/core/expression'
@@ -191,10 +192,10 @@ export function useDerivative() {
     const custom = presetFn.value
     const patch = patchOn.value ? patchPoint.value : null
 
-    evaluator = (x) => {
-      if (patch && Math.abs(x - patch.x) < 1e-12) return patch.y
-      return custom ? custom(x, params) : base(x)
-    }
+    // 数学求值一律走严格相等：补定义只作用于**那一个点**。
+    // 这里曾经写的是 |x − patch.x| < 1e-12，在 x 的量级很小时会把一整段
+    // 区间都换成补定义值（x²sin(1/x) 在 ±5e-13 处本该无定义）。
+    evaluator = withPatch(custom ? (x) => custom(x, params) : base, patch)
     return true
   }
 
@@ -292,6 +293,7 @@ export function useDerivative() {
 
     if (!evaluator) {
       painter.setFunction([])
+      painter.setIsolated([])
       painter.setDerivative({ numeric: [], symbolic: [] })
       painter.setFrame({ x0: null })
       painter.setHandles({ x0: null, h: null, visible: false })
@@ -309,6 +311,15 @@ export function useDerivative() {
       count: SAMPLE_COUNT
     })
     painter.setFunction(sampled.segments)
+
+    // 补定义点是**孤立点**：数学上只有那一个 x 有值，两侧都无定义，
+    // 折线画不出来，必须单独用实心点标出，否则补定义在图上等于没发生。
+    const pp = patchOn.value ? patchPoint.value : null
+    painter.setIsolated(
+      pp && Number.isFinite(pp.y) && pp.x >= view.xmin && pp.x <= view.xmax
+        ? [{ x: pp.x, y: pp.y }]
+        : []
+    )
 
     painter.setView({ ...view }, { ...viewDf })
     painter.setDerivative({
@@ -378,10 +389,28 @@ export function useDerivative() {
     recomputeAll()
   }
 
+  /**
+   * 补定义点的**吸附**容差（单位：x 轴长度）。
+   *
+   * 这是界面交互的容差，不是数学上的容差：补定义在数学上只作用于
+   * x === patch.x 这一个点（见 withPatch），但让用户用鼠标或滑块精确
+   * 落在那个点上是不可能的，所以拖到附近时把切点吸过去。
+   * 绘图 / 交互的容差与数学求值的容差必须分开，不能共用同一个数。
+   */
+  function patchSnapTolerance() {
+    return Math.max(1e-12, (view.xmax - view.xmin) / 2000)
+  }
+
+  function snapToPatch(v) {
+    const p = patchPoint.value
+    if (!p || !patchOn.value) return v
+    return Math.abs(v - p.x) <= patchSnapTolerance() ? p.x : v
+  }
+
   function setX0(v) {
     const next = Number(v)
     if (!Number.isFinite(next)) return
-    const clamped = clamp(next, view.xmin, view.xmax)
+    const clamped = snapToPatch(clamp(next, view.xmin, view.xmax))
     if (Math.abs(clamped - x0.value) < 1e-12) return
     x0.value = clamped
     // **不要在这里清空 activePresetId。**
@@ -447,6 +476,12 @@ export function useDerivative() {
   function togglePatch() {
     if (!patchPoint.value) return
     patchOn.value = !patchOn.value
+    // 打开补定义时，若切点已经停在补定义点附近，把它吸到那个点上，
+    // 否则「补了定义却看不到任何变化」—— 数学上补定义只作用于一个点。
+    if (patchOn.value) {
+      const snapped = snapToPatch(x0.value)
+      if (snapped !== x0.value) x0.value = snapped
+    }
     recomputeAll()
   }
 
@@ -954,7 +989,7 @@ export function useDerivative() {
     for (const key of ['a', 'b', 'c']) {
       if (Math.abs((p.params?.[key] ?? 1) - params[key]) > 1e-12) return null
     }
-    if (patchPoint.value && Math.abs(x - patchPoint.value.x) < 1e-12) {
+    if (patchPoint.value && x === patchPoint.value.x) {
       // 补定义点上的导数是**手推的严格结论**，只在这个点补了定义时才成立。
       // 没有打开补定义 ⇒ 函数在那里仍然无定义 ⇒ 没有导数。
       const known = p.known?.derivativeAtPatch

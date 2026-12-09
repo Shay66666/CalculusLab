@@ -600,10 +600,14 @@ export function oneSidedDerivative(evaluate, x, side, opts = {}) {
   // 离 0 很近时，窗口必须比 |x| 更小，否则整段都落在定义域外
   const h0 = Math.abs(X) > 1e-9 ? Math.min(base, Math.abs(X) / 4) : base
 
+  let vanished = 0
   const { hs, ds, evals, fscale } = collectSequence(
     (h) => {
       const xh = X + dir * h
-      if (xh === X) return null
+      if (xh === X) {
+        vanished++
+        return null
+      }
       const fh = probe(evaluate, xh)
       // 该步长落到定义域外：记一次求值，继续缩小步长再试
       if (fh === null) return { ok: false, evals: 1 }
@@ -621,6 +625,10 @@ export function oneSidedDerivative(evaluate, x, side, opts = {}) {
   )
 
   if (ds.length < 3) {
+    // 全部步长都因为 x ± h === x 而作废 ⇒ 分辨率不足，而不是没有定义
+    if (vanished > 0 && ds.length === 0) {
+      return failOne('Δx 已小于该点的浮点分辨率：x ± Δx 与 x 相等，差商无法计算', 'resolution', { evals })
+    }
     return failOne('该侧没有足够的函数值', 'undefined', { evals })
   }
 
@@ -860,43 +868,229 @@ export function inspectContinuity(evaluate, x, opts = {}) {
 /**
  * 检查导函数在 x 处是否连续（不是函数 f 的连续性）。
  *
- * 做法：比较 x±d 处的导数与 x 处导数的偏离量，并在 d 缩小 10 倍后重看。
- *  - 平滑函数：偏离量随 d 一起缩小（约 10 倍）
- *  - 导函数振荡（如 x²sin(1/x) 在 0 附近）：偏离量不随 d 缩小
+ * 返回三态，**允许 null**：
+ *  - true   偏离量随邻域缩小稳定塌到舍入噪声量级 ⇒ 导函数连续
+ *  - false  偏离量不随邻域缩小，稳定停在某一量级 ⇒ 导函数不连续
+ *  - null   数值上无法可靠判断（尺度不足、定义域受限、噪声淹没、饱和）
+ *
+ * 为什么不能只比两个固定邻域：
+ *  v0.3.1 用「x±1e-2 与 x±1e-3 的差商偏离量」比较，且差商步长固定为
+ *  max(1e-7, |x|·1e-5)。这有两个致命缺陷：
+ *
+ *  1. **差商步长与函数量级脱钩**。1e9 + x 的 |f| ≈ 1e9，ulp ≈ 1.2e-7，
+ *     用 h = 1e-7 做中心差商，分子 f(x+h) − f(x−h) = 2e-7 只跨了 1.7 个 ulp，
+ *     结果被舍入噪声完全支配（得到 0 或 2），于是「导函数恒为 1 且连续」
+ *     被判成不连续。
+ *  2. **邻域尺度与函数特征尺度脱钩**。tanh(1e6·x) 的导函数在 0 处连续，
+ *     但它在 |x| ≲ 1e-6 之内就从 1e6 掉到 0。用 1e-2、1e-3 两个邻域去看，
+ *     两处的导数都已经饱和到 0，与 f′(0) = 1e6 的偏离量恒为 1e6 —— 看起来
+ *     像「跳变」，其实是采样尺度根本没进到过渡区。
+ *
+ * 现在的做法：
+ *  - 邻域取 13 档几何阶梯 d = 1e-2 … 1e-14，逐档把 d 缩小 10 倍；
+ *  - 每档在 x−d 与 x+d 两侧各用**两个**差分步长：
+ *      · 粗步长 h = d/2 —— 分子跨的 ulp 多，抗舍入噪声，适合 |f| 很大的函数；
+ *      · 细步长 h = d²/64 —— 窗口相对 d 极小（h/d = d/64），测的是 x±d 处的
+ *        **局部**导数，而不是 [x−d, x+d] 上的区间平均。这一点是必需的：
+ *        x²sin(1/x) 的导函数在 x 附近的振荡尺度是 x²，d/32 这种「与 d 成正比」
+ *        的窗口仍然会把 cos(1/x) 平均掉，看起来像连续；只有 h ≪ d² 才分辨得出。
+ *    两个步长各自减去自己的舍入噪声下限 8ε·|f|/(2h)；分母在舍入噪声里
+ *    分不清（|q| 不超过噪声）的差商直接丢弃，不参与判断；
+ *  - 用「末尾三档的中位数」与「开头三档的中位数」比较，判断偏离量是否收缩；
+ *  - 分辨率守卫：采样点在双精度下必须真的互不相同，否则该档/该步长跳过；
+ *  - 饱和守卫：最小尺度上差商仍远小于该点导数 ⇒ 尺度没分辨出局部变化，
+ *    这种情况与「导数跳变」在数值上不可区分，返回 null 而不是 false。
  */
 export function checkDerivativeContinuity(evaluate, x, derivative, opts = {}) {
   const X = Number(x)
-  if (!isNum(X) || !isNum(derivative)) {
-    return { continuous: null, deviation: null, scaled: null, samples: [] }
+  const blank = (note, rows = []) => ({
+    continuous: null,
+    deviation: rows.length ? rows[0].dev : null,
+    scaled: rows.length ? rows[rows.length - 1].dev : null,
+    samples: rows.map((r) => r.dev),
+    rows,
+    note
+  })
+
+  if (!isNum(X) || !isNum(derivative)) return blank('参数无效：需要有限的 x 与导数值。')
+  if (typeof evaluate !== 'function') return blank('缺少可求值的函数。')
+
+  const f = evaluate
+  const D = Math.abs(derivative)
+  const d0 = Math.abs(Number(opts.d0 ?? 1)) || 1
+  const levels = Math.max(6, Math.floor(Number(opts.levels ?? 18)))
+
+  const rows = []
+  for (let k = 0; k < levels; k += 1) {
+    const d = d0 * Math.pow(10, -k)
+    // 分辨率守卫：邻域端点必须在双精度下真的离开 x
+    if (X - d === X || X + d === X) continue
+
+    // 在 p 处用步长 h 做中心差商。返回 null 表示这个步长「测不出东西」：
+    // 采样点重合、函数无定义，或者差商整个埋在舍入噪声里。
+    const slopeAt = (p, h) => {
+      const p1 = p - h
+      const p2 = p + h
+      if (p1 === p2 || p1 === p || p2 === p) return null
+      const a = f(p1)
+      const b = f(p2)
+      if (!isNum(a) || !isNum(b)) return null
+      const q = (b - a) / (2 * h)
+      if (!isNum(q)) return null
+      const fscale = Math.max(Math.abs(a), Math.abs(b))
+      // 分子绝对误差 ~ε·|f|，除以 2h 之后放大成差商的噪声下限
+      const noise = (8 * Number.EPSILON * fscale) / (2 * h)
+      // 分辨率必须显著低于关心的量级，否则这个差商说明不了任何事。
+      // 1e9 + x 在 h 很小时分子只跨了 1 个 ulp，|q| 会随机落在 0 或 2 上 ——
+      // 这种差商不能用，否则「导函数恒为 1」会被读成「导函数在跳」。
+      if (!(noise <= 0.1 * Math.max(D, Math.abs(q)))) return null
+      return { q, noise }
+    }
+
+    // 一侧的偏离量：粗/细两个步长各自扣掉噪声后取较大者。
+    //  - `fine`  细步长是否可用：细步长是唯一能测到 x±d 处「局部」导数的那一档，
+    //            它退化（d² 小到采样点重合或淹没在噪声里）时，剩下的粗步长会把
+    //            振荡平均成 O(d)，看起来像「偏离量在收缩」，必须能识别出来。
+    //  - `agree` 两个步长是否互相印证。若它们在同一侧读出完全不同的斜率，
+    //            说明函数在尺度 d 上不平滑，粗步长的读数是区间平均，不可信。
+    const sideDev = (p) => {
+      const coarse = slopeAt(p, d / 2)
+      const fine = slopeAt(p, (d * d) / 64)
+      if (!coarse && !fine) return null
+      let dev = 0
+      let qmag = 0
+      for (const s of [coarse, fine]) {
+        if (!s) continue
+        qmag = Math.max(qmag, Math.abs(s.q))
+        dev = Math.max(dev, Math.max(0, Math.abs(s.q - derivative) - s.noise))
+      }
+      const agree =
+        coarse && fine
+          ? Math.abs(coarse.q - fine.q) <= 4 * (coarse.noise + fine.noise)
+          : null
+      return { dev, qmag, fine: Boolean(fine), agree }
+    }
+
+    const left = sideDev(X - d)
+    const right = sideDev(X + d)
+    if (!left || !right) continue
+    rows.push({
+      d,
+      dev: Math.max(left.dev, right.dev),
+      qmag: Math.max(left.qmag, right.qmag),
+      fine: left.fine && right.fine,
+      // 任一侧出现「粗/细不一致」就认为该档的粗步长不可信
+      agree: left.agree === false || right.agree === false ? false : left.agree || right.agree
+    })
   }
 
-  const dev = (d) => {
-    // 固定一个「足够小」的步长去量 x±d 处的导数。
-    // 若跟着 d 一起缩小，遇到 x²sin(1/x) 这种振荡导函数时会被平均掉，
-    // 反而看不出导函数在原点附近根本没有极限。
-    const h = Math.max(1e-7, Math.abs(X) * 1e-5)
-    const a = differenceQuotient(evaluate, X - d, h, { side: 'central' })
-    const b = differenceQuotient(evaluate, X + d, h, { side: 'central' })
-    if (!a.ok || !b.ok) return null
-    return Math.max(Math.abs(a.quotient - derivative), Math.abs(b.quotient - derivative))
+  if (rows.length < 5) {
+    // 特例：导数本身是 0，且函数在最大邻域内取值完全不变 —— 局部是常数，导函数当然连续。
+    if (D === 0) {
+      const a = f(X - d0)
+      const b = f(X + d0)
+      const c = f(X)
+      if (isNum(a) && isNum(b) && a === c && b === c) {
+        return {
+          continuous: true,
+          deviation: 0,
+          scaled: 0,
+          samples: [],
+          rows,
+          note: '函数在该点邻域内取常数值，导函数恒为 0，因而连续。'
+        }
+      }
+    }
+    return blank(
+      '可用的采样尺度不足（受浮点分辨率、定义域或舍入噪声限制），无法判断导函数是否连续。',
+      rows
+    )
   }
 
-  const d1 = Math.abs(Number(opts.d1 ?? 1e-2))
-  const d2 = Math.abs(Number(opts.d2 ?? 1e-3))
-  const v1 = dev(d1)
-  const v2 = dev(d2)
+  const qmag = rows.reduce((m, r) => Math.max(m, r.qmag), 0)
+  const scale = Math.max(D, qmag, Number.MIN_VALUE)
+  for (const r of rows) r.rel = r.dev / scale
 
-  if (v1 === null || v2 === null) {
-    return { continuous: null, deviation: v1 ?? v2, scaled: null, samples: [] }
+  const median = (arr) => {
+    const s = [...arr].sort((p, q) => p - q)
+    const m = s.length >> 1
+    return s.length % 2 === 1 ? s[m] : (s[m - 1] + s[m]) / 2
   }
 
-  const threshold = 0.35 * v1 + 1e-3
+  // 判定用哪些档：
+  //  - 若所有档的粗/细步长都互相印证，粗步长可信，全阶梯可用（大 |f| 的平滑函数
+  //    在深处只剩粗步长可用，这时正是靠它把偏离量压到噪声以下）；
+  //  - 若出现过粗/细不一致（例如 x²sin(1/x)，粗步长把 cos(1/x) 平均掉了），
+  //    则只用细步长仍可用的那些档，否则深处的粗步长读数会伪造出「在收缩」。
+  const coarseTrusted = rows.every((r) => r.agree !== false)
+  const core = rows.filter((r) => r.fine)
+  const useRows = !coarseTrusted && core.length >= 3 ? core : rows
+  const k = Math.min(3, Math.max(1, Math.floor(useRows.length / 2)))
+  const headMed = median(useRows.slice(0, k).map((r) => r.rel))
+  const tailMed = median(useRows.slice(-k).map((r) => r.rel))
+
+  const base = {
+    deviation: rows[0].dev,
+    scaled: rows[rows.length - 1].dev,
+    samples: rows.map((r) => r.dev),
+    rows
+  }
+
+  // 饱和守卫：最小尺度上差商仍远小于该点导数 ⇒ 函数在采样尺度上「看起来是常数」，
+  // 此时「导函数在这里跳变」与「尺度根本没进到过渡区」数值上不可区分，只能不下结论。
+  const last = useRows[useRows.length - 1]
+  if (D > 0 && last.qmag <= 1e-2 * D) {
+    return {
+      ...base,
+      continuous: null,
+      note: '在可用的最小尺度上，局部差商仍远小于该点的导数：采样尺度没有分辨出函数的局部变化，无法据此判断导函数是否连续。'
+    }
+  }
+
+  if (tailMed <= Math.max(0.05 * headMed, 1e-6)) {
+    return {
+      ...base,
+      continuous: true,
+      note: '随采样邻域缩小，局部差商与该点导数的偏离量持续降到舍入噪声量级 ⇒ 导函数在该点连续。'
+    }
+  }
+  if (tailMed >= 0.3 * headMed && tailMed >= 1e-3) {
+    return {
+      ...base,
+      continuous: false,
+      note: '随采样邻域缩小，局部差商与该点导数的偏离量始终停在同一量级，不趋于 0 ⇒ 导函数在该点不连续。'
+    }
+  }
   return {
-    continuous: v2 <= threshold,
-    deviation: v1,
-    scaled: v2,
-    samples: [v1, v2]
+    ...base,
+    continuous: null,
+    note: '偏离量随尺度的变化既不稳定趋于 0，也不稳定停在某一量级，无法可靠判断。'
   }
+}
+
+// ---------------------------------------------------------------- 补定义
+
+/**
+ * 把「补定义」包到一个求值函数上。
+ *
+ * 补定义只改变**一个点**的取值，不是给一段区间赋值。所以这里用严格相等
+ * `x === patch.x`，绝不能用 `|x − patch.x| < ε`：
+ *
+ *  - ε 取得太小（1e-12）时，在 |x| 很大的地方 ulp 已经大于 ε，补定义根本
+ *    落不到那个点上（例如 x = 1e6 时 ulp ≈ 1.2e-10）；
+ *  - ε 取得够大时，又会把一整段区间都改成补定义值 —— 那已经不是在「补一个
+ *    点」，而是换了一个函数。x²sin(1/x) 在 0 处补定义后，x = ±5e-13 处的
+ *    函数值必须是 NaN（原函数在那里无定义），不能是补定义值。
+ *
+ * 绘图需要「让孤立点看得见」的容差，那是绘图层的职责，必须与数学求值分离，
+ * 不能混进这里。
+ */
+export function withPatch(evaluate, patch) {
+  if (typeof evaluate !== 'function') return evaluate
+  const px = Number(patch?.x)
+  const py = Number(patch?.y)
+  if (!Number.isFinite(px) || !Number.isFinite(py)) return evaluate
+  return (x) => (x === px ? py : evaluate(x))
 }
 
 /**
@@ -913,6 +1107,7 @@ export function checkDerivativeContinuity(evaluate, x, derivative, opts = {}) {
  *  - 'smooth' | 'corner' | 'vertical-tangent' | 'cusp' | 'oscillatory'
  *  - 'discontinuous' | 'removable-gap' | 'domain-boundary'
  *  - 'infinite-discontinuity' | 'isolated' | 'unreliable'
+ *  - 'resolution-limited'      （浮点分辨率不足，无法计算差商）
  */
 export function classifyPoint(evaluate, x, opts = {}) {
   const X = Number(x)
@@ -1033,6 +1228,18 @@ export function classifyPoint(evaluate, x, opts = {}) {
     ...extra
   })
 
+  if (L === 'resolution' || R === 'resolution') {
+    // 差商算不出来不是因为「附近没有函数值」，而是因为 x ± Δx 在双精度下
+    // 就等于 x（ulp 太大）。这是**数值分辨率**的限制，不是数学结论。
+    return pack('uncertain', 'resolution-limited', {
+      confidence: 'low',
+      notes: [
+        `该点 x ≈ ${X} 的量级使 x ± Δx 在双精度下等于 x（ulp ≈ ${Math.abs(X) * Number.EPSILON}），任何差商都会得到 0。`,
+        '这是浮点分辨率的限制，不是数学上的孤立点，也不是「导数为 0」。'
+      ]
+    })
+  }
+
   if (L === 'undefined' && R === 'undefined') {
     return pack('not-differentiable', 'isolated', {
       notes: ['该点附近没有可用的函数值，无法计算差商。']
@@ -1100,14 +1307,15 @@ export function classifyPoint(evaluate, x, opts = {}) {
   }
 
   const diff = Math.abs(right.value - left.value)
-  const scale = Math.max(
-    Math.abs(left.value),
-    Math.abs(right.value),
-    Math.abs(fx ?? 0),
-    Number.MIN_VALUE
-  )
+  // 相对尺度只取**导数自身**的量级。
+  // 曾经把 |f(x)| 也塞进来：1 + 1e-6·|x| 在 0 处 fx = 1，
+  // 于是容差被抬到 1e-5，左右导数相差 2e-6 的尖角直接被判成「可导，导数 0」——
+  // 函数整体上下平移就改变了可导性，这显然荒谬。
+  const scale = Math.max(Math.abs(left.value), Math.abs(right.value), Number.MIN_VALUE)
   const errL = isNum(left.error) ? left.error : 0
   const errR = isNum(right.error) ? right.error : 0
+  // |f(x)| 只用来估计**浮点噪声**（差商的分辨率约 ε·|f|/h），不参与相对尺度。
+  const roundoff = 64 * Number.EPSILON * Math.max(Math.abs(fx ?? 0), scale)
 
   // 判等阈值里**没有固定的绝对下限**。
   // 原来写的是 Math.max(1, |L|, |R|) 再配 1e-5 —— 1e-8·|x| 在 0 处
@@ -1118,7 +1326,7 @@ export function classifyPoint(evaluate, x, opts = {}) {
   // 左右两个估计的差异也很难压到 1e-6 以下（exp(x) 在 x=21 处就是如此）。
   // 相对差小于 1e-5 的「尖角」在双精度下与光滑点无法区分，这是方法的边界，
   // 不是被放宽松的断言。
-  const tol = Math.max(1e-5 * scale, 4 * (errL + errR))
+  const tol = Math.max(1e-5 * scale, 4 * (errL + errR), roundoff)
 
   if (diff > tol) {
     return pack('not-differentiable', 'corner', {
@@ -1178,8 +1386,13 @@ export function classifyPoint(evaluate, x, opts = {}) {
     notes.push('f 在该点可导，但导函数在这里不连续 —— 可导不蕴含导函数连续。')
   }
 
+  // 相对误差只在导数本身明显大于误差棒时才有意义。
+  // 导数恰好为 0（例如 x² 在 0 处，估计 0 ± 7e-15）时用相对误差会得到
+  // 「无穷大」，把极好的估计标成 low —— 这是尺度选择的错误，不是精度不够。
   const relErr = isNum(derivativeError)
-    ? derivativeError / Math.max(Math.abs(derivative), Number.MIN_VALUE)
+    ? Math.abs(derivative) > derivativeError
+      ? derivativeError / Math.abs(derivative)
+      : 0
     : null
   if (relErr !== null && relErr > 0.1) confidence = 'low'
 

@@ -103,8 +103,11 @@ export const presets = [
     h: 0.8,
     view: { xmin: 0.1, xmax: 6.2, ymin: -2.8, ymax: 2.4 },
     viewDf: { xmin: 0.1, xmax: 6.2, ymin: -0.8, ymax: 6.2 },
-    exactDf: (x) => 1 / x,
-    exactDfTex: String.raw`f'(x)=\dfrac{1}{x}`,
+    // 解析导数只在定义域内部成立：ln x 的定义域是 (0, +∞)，
+    // 对 x ≤ 0 返回 1/x 是**越界外推** —— 那些点根本不在定义域里，
+    // 给一个「导数值」等于凭空造了一个结论。所以显式返回 NaN。
+    exactDf: (x) => (x > 0 ? 1 / x : NaN),
+    exactDfTex: String.raw`f'(x)=\dfrac{1}{x}\quad(x>0)`,
     goal: '定义域是 (0, +∞)：x = 0 处函数没有定义，也就谈不上导数；越靠近 0，切线越陡。',
     questions: [
       '把切点拖到 0.2 附近，切线斜率有多大？为什么越来越大？',

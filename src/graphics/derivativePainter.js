@@ -59,6 +59,12 @@ export class DerivativePainter {
 
     this.pointP = this._makePoint(topBoard, this.colors.pointP, 5)
     this.pointQ = this._makePoint(topBoard, this.colors.pointQ, 5)
+    /**
+     * 补定义点之类的孤立点：函数只在这一个点有值。
+     * 曲线在数学上是断的（两侧都没有值），折线画不出「一个点」，
+     * 所以必须单独用一个实心点标出来，否则补定义等于什么都没发生。
+     */
+    this.isolatedPoints = []
 
     this.dxLabel = this._makeText(topBoard, 'Δx', this.colors.delta)
     this.dyLabel = this._makeText(topBoard, 'Δy', this.colors.delta)
@@ -105,6 +111,9 @@ export class DerivativePainter {
     this.pointQ.setAttribute({ visible: this.show.point && !!this.pointQ.__hasData })
     this.currentPoint.setAttribute({ visible: this.show.point && !!this.currentPoint.__hasData })
     for (const p of this.breakPoints) p.setAttribute({ visible: this.show.df })
+    for (const p of this.isolatedPoints) {
+      p.setAttribute({ visible: this.show.f && !!p.__hasData })
+    }
   }
 
   // ---------------------------------------------------------- 曲线
@@ -123,6 +132,42 @@ export class DerivativePainter {
     if (this._destroyed) return
     this._syncCurves(this.dfCurves, this.bottom, numeric, this.colors.df, 2.6)
     this._syncCurves(this.dfSymbolicCurves, this.bottom, symbolic, this.colors.dfSymbolic, 1.8, 2)
+    this._applyVisibility()
+  }
+
+  /**
+   * 标出孤立点（补定义点）。
+   * @param {Array<{x:number,y:number}>} points
+   */
+  setIsolated(points = []) {
+    if (this._destroyed) return
+    while (this.isolatedPoints.length < points.length) {
+      const pt = this.top.create('point', [0, 0], {
+        size: 4,
+        face: 'circle',
+        fillColor: this.colors.f,
+        strokeColor: this.colors.f,
+        strokeWidth: 1,
+        highlight: false,
+        fixed: true,
+        withLabel: false,
+        layer: 9,
+        visible: false
+      })
+      this.isolatedPoints.push(pt)
+    }
+    for (let i = 0; i < this.isolatedPoints.length; i++) {
+      const pt = this.isolatedPoints[i]
+      const d = points[i]
+      if (!d || !Number.isFinite(d.x) || !Number.isFinite(d.y)) {
+        pt.setAttribute({ visible: false })
+        pt.__hasData = false
+        continue
+      }
+      pt.setAttribute({ visible: this.show.f })
+      pt.__hasData = true
+      pt.moveTo([d.x, d.y], 0)
+    }
     this._applyVisibility()
   }
 
