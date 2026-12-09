@@ -85,7 +85,7 @@ const chip = computed(() => {
 const hint = computed(() => {
   const v = verdict.value
   if (v.derivOscillates) return 'f′/g′ 振荡：洛必达法则失效（原极限可能仍然存在）'
-  if (v.agree) return `两个比值尾部一致 ≈ ${fmt(v.ratioStable, 6)}`
+  if (v.agree) return `两个比值尾部读数一致 ≈ ${fmt(v.ratioStable, 6)}（有限采样未见不一致，不等于已证明）`
   if (v.ratioStable !== null) return `原比值尾部 ≈ ${fmt(v.ratioStable, 6)}，导数比值尚未稳定`
   return '继续增加逼近步数，看尾部读数是否稳定'
 })

@@ -309,7 +309,7 @@ test('中值-02 拉格朗日：x³−3x 在 [−2,2] 有两个 ξ = ±2/√3', (
 test('中值-03 数值 ξ 与预设手推的解析 ξ 一致（两条独立路径）', () => {
   const p = mvtPresets.presetById('lagrange-cubic')
   const r = findLagrangePoints(p.f, p.df, { a: p.a, b: p.b, samples: 801 })
-  for (const analytic of p.analyticXi) {
+  for (const analytic of p.analyticXi(p.a, p.b)) {
     assert.ok(r.points.some((q) => Math.abs(q.x - analytic) < 1e-6), `解析 ξ=${analytic} 未被数值找到`)
   }
 })

@@ -61,51 +61,95 @@ export function useLhopital() {
     })
   })
 
-  /** 左右两侧的轨迹（x₀ = ±∞ 方向时只有一侧有意义） */
+  /** 是否朝正无穷逼近（这类预设的 x 是从小往大走，不是贴着 0） */
+  const atInfinity = computed(() => preset.value.atInfinity === true)
+
+  /**
+   * 主轨迹。
+   *
+   * x → +∞ 与 x → x₀ 是两回事：前者要沿 x **增大**的方向取点（1 → 1e6），
+   * 后者要沿「离 x₀ 的距离**减小**」的方向取点（1 → 1e-6）。
+   * 早先这里统一从 10 缩到 1e-6，于是「x → +∞」的预设实际画的是 x → 0 的轨迹。
+   */
   const traceRight = computed(() =>
-    lhopitalTrace({ x0: preset.value.x0, f: preset.value.f, g: preset.value.g, df: preset.value.df, dg: preset.value.dg, side: 'right' }, { steps: steps.value, from: preset.value.side === 'right' ? 10 : 1, to: 1e-6 })
+    lhopitalTrace(
+      {
+        x0: preset.value.x0,
+        f: preset.value.f,
+        g: preset.value.g,
+        df: preset.value.df,
+        dg: preset.value.dg,
+        side: 'right',
+        atInfinity: atInfinity.value
+      },
+      atInfinity.value
+        ? { steps: steps.value, from: 1, to: 1e6 }
+        : { steps: steps.value, from: 1, to: 1e-6 }
+    )
   )
   const traceLeft = computed(() => {
-    if (side.value !== 'both') return null
-    return lhopitalTrace({ x0: preset.value.x0, f: preset.value.f, g: preset.value.g, df: preset.value.df, dg: preset.value.dg, side: 'left' }, { steps: steps.value, from: 1, to: 1e-6 })
+    if (side.value !== 'both' || atInfinity.value) return null
+    return lhopitalTrace(
+      { x0: preset.value.x0, f: preset.value.f, g: preset.value.g, df: preset.value.df, dg: preset.value.dg, side: 'left' },
+      { steps: steps.value, from: 1, to: 1e-6 }
+    )
   })
 
   const rows = computed(() => traceRight.value.rows ?? [])
 
-  /** 每步的读数表（供面板显示） */
-  const table = computed(() =>
-    rows.value
-      .filter((_, i) => i % Math.max(1, Math.floor(rows.value.length / 8)) === 0)
-      .map((r) => ({
-        t: r.t,
-        x: r.x,
-        ratio: r.ratio,
-        ratioDeriv: r.ratioDeriv
-      }))
-  )
+  /** 每步的读数表（供面板显示）：以 x 的实际取值为主列，距离 t 只在有限点模式有意义 */
+  const table = computed(() => {
+    const rs = rows.value
+    if (!rs.length) return []
+    // 取 8 个点，但**必须包含最后一行**（那才是逼近终点）
+    const idx = []
+    for (let i = 0; i < 8; i += 1) idx.push(Math.round((i * (rs.length - 1)) / 7))
+    return [...new Set(idx)].map((i) => ({
+      key: i,
+      t: rs[i].t,
+      x: rs[i].x,
+      ratio: rs[i].ratio,
+      ratioDeriv: rs[i].ratioDeriv
+    }))
+  })
 
   /**
    * 收敛性判定：只看**尾部**（最后三分之一）。
    * 不用「与理论极限比较」—— 那等于拿答案验答案。
+   *
+   * 注意措辞：有限次采样里两个比值靠得近，**只是「没有发现不一致」**，
+   * 不能反过来说「洛必达法则因此成立」。真正的适用条件是 f′/g′ 的极限存在，
+   * 那是一个数学命题，不是数值现象。
    */
   const verdict = computed(() => {
     const tail = rows.value.slice(Math.floor(rows.value.length * 0.6))
-    const pick = (k) => tail.map((r) => r[k]).filter((v) => Number.isFinite(v))
+    // ∞ 也参与判定：eˣ/x³ 的尾部是 +∞，那就是「都趋于 +∞」
+    const pick = (k) => tail.map((r) => r[k]).filter((v) => typeof v === 'number' && !Number.isNaN(v))
     const a = pick('ratio')
     const b = pick('ratioDeriv')
     const stable = (arr) => {
       if (arr.length < 3) return null
       const last = arr[arr.length - 1]
+      if (!Number.isFinite(last)) {
+        // 尾部全是同号无穷：也算「稳定」，返回值就是那个无穷
+        return arr.every((v) => !Number.isFinite(v) && Math.sign(v) === Math.sign(last)) ? last : null
+      }
       const first = arr[0]
+      if (!Number.isFinite(first)) return null
       const scale = Math.max(Math.abs(last), Math.abs(first), 1e-12)
       return Math.abs(last - first) <= 0.05 * scale ? last : null
     }
     const sa = stable(a)
     const sb = stable(b)
+    const same = (x, y) => {
+      if (x === null || y === null) return false
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return x === y
+      return Math.abs(x - y) <= 0.05 * Math.max(1, Math.abs(x))
+    }
     return {
       ratioStable: sa,
       derivStable: sb,
-      agree: sa !== null && sb !== null && Math.abs(sa - sb) <= 0.05 * Math.max(1, Math.abs(sa)),
+      agree: same(sa, sb),
       ratioOscillates: a.length >= 3 && !stable(a) ? true : false,
       derivOscillates: b.length >= 3 && !stable(b)
     }
@@ -260,6 +304,7 @@ export function useLhopital() {
     steps,
     setSteps,
     side,
+    atInfinity,
     kind,
     traceRight,
     traceLeft,

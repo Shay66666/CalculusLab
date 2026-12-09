@@ -20,7 +20,15 @@ const condRows = computed(() => {
   const p = preset.value
   return [
     { text: 'f 在闭区间 [a, b] 上连续', ok: condition.value.ok, why: condition.value.reasons.join('；') || '区间内部无已知间断点' },
-    { text: 'f 在开区间 (a, b) 内可导', ok: condition.value.ok, why: p.breaks.length ? `已知不可导 / 无定义点：${p.breaks.map((v) => fmt(v, 3)).join('、')}` : '内部无已知不可导点' },
+    {
+      text: 'f 在开区间 (a, b) 内可导',
+      ok: condition.value.ok,
+      why: p.breaks.length
+        ? `已知不可导 / 无定义点：${p.breaks.map((v) => fmt(v, 3)).join('、')}${
+            (condition.value.endpointBad ?? []).length ? '（其中位于端点上，不算违反）' : ''
+          }`
+        : '内部无已知不可导点'
+    },
     { text: '（罗尔）f(a) = f(b)', ok: endpoints.value.equal, why: `f(a) = ${fmt(endpoints.value.fa, 4)}，f(b) = ${fmt(endpoints.value.fb, 4)}` }
   ]
 })
@@ -120,6 +128,10 @@ const analyticRows = computed(() => {
         <p class="dim dim--tight">
           只核对了「解析给出的已知间断 / 不可导点」与端点单侧连续性。
           对任意函数，这只能排除已知的问题，不能宣称条件已全部验证。
+        </p>
+        <p class="dim dim--tight">
+          注意「开区间内可导」只要求 (a, b) 内部可导：<b>端点处不可导不违反条件</b>，
+          例如 √x 在 [0, 4] 上满足定理（0 处不可导，但 0 不在开区间里）。
         </p>
       </section>
 

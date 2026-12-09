@@ -19,7 +19,17 @@ export const presets = [
     b: 2,
     view: { xmin: -2.6, xmax: 2.6, ymin: -2, ymax: 5.4 },
     breaks: [],
-    analyticXi: [0],
+    /**
+     * −x² + 4：f′(ξ) = −2ξ，令 −2ξ = (f(b)−f(a))/(b−a) ⇒ ξ = −k/2。
+     * 端点移动后 ξ 随之移动，不能固定写 0。
+     */
+    analyticXi: (a, b) => {
+      const fa = 4 - a * a
+      const fb = 4 - b * b
+      const k = (fb - fa) / (b - a)
+      const xi = -k / 2
+      return xi > Math.min(a, b) + 1e-12 && xi < Math.max(a, b) - 1e-12 ? [xi] : []
+    },
     theorem: 'rolle',
     goal: 'f(−2) = f(2) = 0：割线水平。ξ = 0 处切线水平，正好是顶点。',
     note: '罗尔定理 = 拉格朗日定理 + 端点等高，所以 ξ 就是「导数为 0 的点」。'
@@ -34,10 +44,24 @@ export const presets = [
     b: 2,
     view: { xmin: -2.6, xmax: 2.6, ymin: -4, ymax: 4 },
     breaks: [],
-    analyticXi: [-2 / Math.sqrt(3), 2 / Math.sqrt(3)],
+    /**
+     * 解析 ξ 必须随区间端点重算，不能写死。
+     * 令 f′(ξ) = k = (f(b)−f(a))/(b−a)，对 x³−3x 得 3ξ² − 3 = k
+     * ⇒ ξ = ±√((k+3)/3)（要求 k ≥ −3，且 ξ 落在 (a,b) 内）。
+     */
+    analyticXi: (a, b) => {
+      const fa = a * a * a - 3 * a
+      const fb = b * b * b - 3 * b
+      const k = (fb - fa) / (b - a)
+      const inside = (x) => x > Math.min(a, b) + 1e-12 && x < Math.max(a, b) - 1e-12
+      if (!(k + 3 >= 0)) return []
+      const r = Math.sqrt((k + 3) / 3)
+      return [-r, r].filter(inside)
+    },
     theorem: 'lagrange',
-    goal: 'f(−2) = f(2) = −2，割线水平；ξ = ±2/√3 ≈ ±1.155 处切线都水平，两个解。',
-    note: '这个函数在 [−2, 2] 上有两个 ξ，说明定理的结论「至少存在一个」，不保证唯一。'
+    // 端点值：f(−2) = −8 + 6 = −2，f(2) = 8 − 6 = 2；割线斜率 = (2 − (−2))/4 = 1
+    goal: 'f(−2) = −2、f(2) = 2，割线斜率 (2 − (−2))/4 = 1。ξ = ±2/√3 处 f′ = 1，切线平行于割线。',
+    note: '两个 ξ 说明结论是「至少存在一个」，不保证唯一。注意 ξ = ±1 是 f′ = 0 的驻点，不是本题的答案。'
   },
   {
     id: 'lagrange-sqrt',
@@ -45,31 +69,39 @@ export const presets = [
     expr: 'sqrt(x)',
     f: (x) => (x < 0 ? NaN : Math.sqrt(x)),
     df: (x) => (x <= 0 ? NaN : 1 / (2 * Math.sqrt(x))),
-    a: 0.25,
+    a: 0,
     b: 4,
     view: { xmin: -0.4, xmax: 4.4, ymin: -0.4, ymax: 2.4 },
     breaks: [0],
-    analyticXi: null,
+    /** √x：f′(ξ) = 1/(2√ξ) = k ⇒ ξ = 1/(4k²) */
+    analyticXi: (a, b) => {
+      const k = (Math.sqrt(b) - Math.sqrt(a)) / (b - a)
+      if (!(k > 0)) return []
+      const xi = 1 / (4 * k * k)
+      return xi > a + 1e-12 && xi < b - 1e-12 ? [xi] : []
+    },
     theorem: 'lagrange',
-    goal: '√x 在 0 处导数不存在，所以左端点故意不取 0：开区间可导这个条件必须避开它。',
     dynamic: true,
-    note: '若把 a 拖到 0，条件「(a,b) 内可导」就断在端点上了 —— 这时定理不适用。'
+    // 定理只要求「闭区间上连续、开区间内可导」，端点处不可导完全不违反条件。
+    goal: '√x 在 [0, 4] 上满足中值定理：闭区间连续 ✓，开区间 (0, 4) 内可导 ✓，端点 0 处不可导不算违反条件。',
+    note: 'ξ 满足 1/(2√ξ) = (2 − 0)/4 = 1/2，解得 ξ = 1。端点不要求可导 —— 这是定理条件里最常被多说的一句。'
   },
   {
     id: 'counter-discontinuous',
     name: '反例：跳跃间断（[−1, 1]）',
     expr: 'sign(x)',
     f: (x) => (x > 0 ? 1 : x < 0 ? -1 : 0),
-    df: (x) => NaN,
+    // x ≠ 0 时 sign x 是常数 ±1，导数为 0；只有原点不可导（且那里还间断）
+    df: (x) => (x === 0 ? NaN : 0),
     a: -1,
     b: 1,
     view: { xmin: -1.4, xmax: 1.4, ymin: -1.6, ymax: 1.6 },
     breaks: [0],
-    analyticXi: [],
+    analyticXi: () => [],
     theorem: 'lagrange',
     expectFail: true,
-    goal: '在 0 处跳跃间断。割线斜率 (1 − (−1))/2 = 1，但区间内 f′ 一处也不存在。',
-    note: '结论彻底失败 —— 这不是定理错了，而是前提「闭区间连续」不成立，定理根本不适用。'
+    goal: '在 0 处跳跃间断。割线斜率 (1 − (−1))/2 = 1，而开区间内 f′ 处处为 0 —— 没有任何 ξ 满足 f′(ξ) = 1。',
+    note: '前提「闭区间连续」不成立，定理不适用。注意 f′ 在 x ≠ 0 时是存在且等于 0 的，缺的只是 0 这一点。'
   },
   {
     id: 'counter-corner',
@@ -81,7 +113,7 @@ export const presets = [
     b: 1,
     view: { xmin: -1.4, xmax: 1.4, ymin: -0.4, ymax: 1.6 },
     breaks: [0],
-    analyticXi: [],
+    analyticXi: () => [],
     theorem: 'lagrange',
     expectFail: true,
     goal: '割线斜率 0，区间内 f′ 处处为 ±1，唯独 0 处不存在 —— 就差这一个点。',

@@ -138,18 +138,18 @@ export const chapters = [
       {
         slug: 'antiderivative',
         title: '原函数族与积分曲线',
-        status: 'planned',
-        phase: '第三阶段',
-        summary: '拖动常数 C，整族积分曲线上下平移。',
-        focus: ['原函数族', '积分常数']
+        status: 'ready',
+        phase: 'v0.5.3',
+        summary: '拖动常数 C，整族积分曲线上下平移；1/x 这类函数的两支各自带一个常数。',
+        focus: ['原函数族', '积分常数', '定义区间']
       },
       {
         slug: 'substitution',
         title: '换元积分的几何直观',
-        status: 'planned',
-        phase: '第三阶段',
-        summary: '把 dx 的伸缩变化映射到面积的变化上。',
-        focus: ['第一换元法', '微分形式不变性']
+        status: 'ready',
+        phase: 'v0.5.3',
+        summary: 'x 与 t 两张图对照，微分因子被单独拎出来；漏掉 φ′ 的错答案与正解并排显示。',
+        focus: ['第一换元法', '微分因子', '换限']
       }
     ]
   },
@@ -178,18 +178,18 @@ export const chapters = [
       {
         slug: 'solid-of-revolution',
         title: '旋转体体积',
-        status: 'planned',
-        phase: '第四阶段',
-        summary: '把平面区域绕轴旋转成三维体，体积同步计算。',
-        focus: ['微元法', '体积公式']
+        status: 'ready',
+        phase: 'v0.5.3',
+        summary: '圆盘法与圆环法：平面区域、椭圆柱片示意与体积积分同步，切片数只影响示意。',
+        focus: ['微元法', '圆盘法', '圆环法']
       },
       {
         slug: 'arc-length',
         title: '弧长与旋转曲面面积',
-        status: 'planned',
-        phase: '第四阶段',
-        summary: '用折线逼近曲线，观察折线长度收敛到弧长。',
-        focus: ['弧微分', '曲面面积']
+        status: 'ready',
+        phase: 'v0.5.3',
+        summary: '折线逐段加密逼近弧长，收敛速度可读；曲面面积按 2π∫|y|ds 计算。',
+        focus: ['弧微分', '曲面面积', '收敛阶']
       }
     ]
   },

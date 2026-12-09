@@ -102,6 +102,26 @@ const experimentModules = {
     loader: () => import('./lhopital/LhopitalLab.vue'),
     delay: 120,
     timeout: 20000
+  }),
+  antiderivative: defineAsyncComponent({
+    loader: () => import('./antiderivative/AntiderivativeLab.vue'),
+    delay: 120,
+    timeout: 20000
+  }),
+  substitution: defineAsyncComponent({
+    loader: () => import('./substitution/SubstitutionLab.vue'),
+    delay: 120,
+    timeout: 20000
+  }),
+  'solid-of-revolution': defineAsyncComponent({
+    loader: () => import('./solid-of-revolution/SolidLab.vue'),
+    delay: 120,
+    timeout: 20000
+  }),
+  'arc-length': defineAsyncComponent({
+    loader: () => import('./arc-length/ArcLengthLab.vue'),
+    delay: 120,
+    timeout: 20000
   })
 }
 

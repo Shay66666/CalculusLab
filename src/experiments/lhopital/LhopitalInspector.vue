@@ -11,6 +11,8 @@ import { fmt } from '@/core/calculusTheorems'
 const props = defineProps({ api: { type: Object, required: true } })
 const { presets, presetId, preset, setPreset, kind, steps, setSteps, table, verdict } = props.api
 
+const isInf = computed(() => preset.value.atInfinity === true)
+
 const kindInfo = computed(() => {
   const k = kind.value
   if (!k.kind) return { tone: 'dim', label: k.note }
@@ -20,7 +22,8 @@ const kindInfo = computed(() => {
 const verdictInfo = computed(() => {
   const v = verdict.value
   if (v.derivOscillates) return { tone: 'danger', label: '导数比值振荡，洛必达给不出结论' }
-  if (v.agree) return { tone: 'ok', label: '两个比值的尾部读数一致 ⇒ 法则可用' }
+  // 「一致」只是没发现不一致，不等于证明了法则适用
+  if (v.agree) return { tone: 'ok', label: '尾部读数一致：未见证据表明法则失效' }
   if (v.ratioStable === null) return { tone: 'warn', label: '原比值的尾部未稳定，需继续逼近' }
   return { tone: 'warn', label: '两个比值尚未同时稳定' }
 })
@@ -31,7 +34,7 @@ const why = computed(() => {
     return 'f′(x)/g′(x) 在逼近过程中不断来回，没有极限。洛必达法则的前提（导数比值的极限存在）不成立，所以它既不能证明极限存在，也不能证明不存在。'
   }
   if (v.agree) {
-    return '两个比值在逼近末段收敛到同一个数。注意这里的「一致」来自两条独立采样，而不是拿理论答案去比对。'
+    return '两个比值在逼近末段读到的数一致。这是**有限采样没有发现反例**，不是证明：洛必达是否适用取决于 f′/g′ 的极限是否真的存在，那是数学命题，不是数值现象。'
   }
   return '检查逼近步数：太浅时尾部还没进入稳定区。'
 })
@@ -74,14 +77,16 @@ const fmtT = (t) => (t >= 1e-3 ? t.toPrecision(3) : t.toExponential(2))
           <input class="range" type="range" min="6" max="48" step="1" :value="steps" @input="setSteps(Number($event.target.value))" />
           <span class="mono val">{{ steps }}</span>
         </div>
-        <p class="dim dim--tight">步数越多，采样越靠近 x₀。但离得太近时浮点误差会接管读数。</p>
+        <p class="dim dim--tight">
+          {{ isInf ? '步数越多，采样点越远（x 从 1 增到 1e6）。' : '步数越多，采样越靠近 x₀。但离得太近时浮点误差会接管读数。' }}
+        </p>
       </section>
 
       <section class="sec">
         <h3 class="sec__h">两个比值的读数</h3>
         <table class="tbl">
           <thead>
-            <tr><th>离 x₀</th><th>f/g</th><th>f′/g′</th></tr>
+            <tr><th>{{ isInf ? 'x' : '离 x₀' }}</th><th>f/g</th><th>f′/g′</th></tr>
           </thead>
           <tbody>
             <tr v-for="(r, i) in table" :key="i">

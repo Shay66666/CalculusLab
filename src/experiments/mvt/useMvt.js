@@ -35,6 +35,23 @@ function canStore() {
   }
 }
 
+/**
+ * 单侧邻域取值：取紧邻的那一个点（h 固定为 1e-9）。
+ *
+ * 不能用「逐级放大 h 取最接近的那个」—— 那样对 sign(x) 会取到 x = 0.01，
+ * 于是 f 在 −1 与 +1 之间跳动，端点连续性判断永远通不过。
+ * 值本身取不到（例如 √x 在 −1e-9 处）返回 null，由调用方当成「该侧无定义」。
+ */
+function neighbor(fn, x, dir) {
+  const h = 1e-9
+  try {
+    const y = fn(x + dir * h)
+    return typeof y === 'number' && !Number.isNaN(y) ? y : null
+  } catch {
+    return null
+  }
+}
+
 export function useMvt() {
   const presetId = ref('rolle-basic')
   const preset = computed(() => presetById(presetId.value))
@@ -55,17 +72,9 @@ export function useMvt() {
       b: b.value,
       breaks: p.breaks,
       fAt: p.f,
-      rightAt: (x) => {
-        // 右极限用单侧采样（不要求该点真的有定义）
-        const h = 1e-7
-        const v = p.f(x + h)
-        return Number.isFinite(v) ? v : null
-      },
-      leftAt: (x) => {
-        const h = 1e-7
-        const v = p.f(x - h)
-        return Number.isFinite(v) ? v : null
-      }
+      // 端点连续：在紧邻的采样点上与函数值比较，判据交给 checkMvtConditions
+      rightAt: (x) => neighbor(p.f, x, +1),
+      leftAt: (x) => neighbor(p.f, x, -1)
     })
   })
 
@@ -100,15 +109,22 @@ export function useMvt() {
     return findLagrangePoints(p.f, df, { a: lo, b: hi, samples: 801 })
   })
 
-  /** 有解析 ξ 时用它对照（两条独立路径） */
+  /**
+   * 解析 ξ（两条独立路径里的「解析」一侧）。
+   *
+   * 端点会拖动，所以解析 ξ **必须按当前区间重算**：
+   * 预设给的是函数 `(a, b) => number[]`，不是一组固定的数。
+   * 早期版本直接沿用初始区间的手推值，拖动端点后界面上的「解析解」就是错的。
+   */
   const analytic = computed(() => {
     const p = preset.value
-    if (!Array.isArray(p.analyticXi)) return null
-    if (p.analyticXi.length === 0) return { none: true, values: [] }
-    return {
-      none: false,
-      values: p.analyticXi.filter((x) => x > Math.min(a.value, b.value) && x < Math.max(a.value, b.value))
-    }
+    if (typeof p.analyticXi !== 'function') return null
+    const lo = Math.min(a.value, b.value)
+    const hi = Math.max(a.value, b.value)
+    if (!(hi - lo > 1e-6)) return { none: true, values: [] }
+    const raw = p.analyticXi(lo, hi)
+    const values = Array.isArray(raw) ? raw.filter((x) => Number.isFinite(x)) : []
+    return values.length ? { none: false, values } : { none: true, values: [] }
   })
 
   /** 默认选中第一个 ξ */

@@ -515,20 +515,27 @@ export function findRollePoints(f, df, opts = {}) {
 }
 
 /**
- * 检查「闭区间连续 / 开区间可导」这两个前提。
+ * 检查中值定理的两个前提：**闭区间连续**、**开区间内可导**。
  *
- * 只能用**解析给出的 breaks**（已知间断点、已知不可导点）与区间端点的单侧信息来核。
- * 对任意函数，这只是必要条件检查，不能宣称「条件全部满足」。
+ * 三条硬规矩（早先版本在这里判错过）：
  *
- * @param {{breaks?:number[], a:number, b:number, leftAt?:Function, rightAt?:Function, fAt?:Function}} opts
+ *  1. **端点处不可导不违反条件。** 定理要的是 (a, b) 内部可导，ξ 只会在内部取。
+ *     √x 在 [0, 4] 上完全满足定理 —— 0 处不可导，但 0 不在开区间里。
+ *     所以「已知不可导点」只在**严格位于 (a, b) 内部**时才算违反。
+ *  2. **端点连续用相对判据**：左右邻域的取值与 f(a) / f(b) 比较，
+ *     参照尺度取该点自身的量级，不用固定的 1。
+ *  3. **对任意函数这只是必要条件检查**，不能宣称「条件已全部验证」。
+ *
+ * @param {{breaks?:number[], a:number, b:number, leftAt?:Function, rightAt?:Function, fAt?:Function, scale?:number}} opts
  */
 export function checkMvtConditions(opts = {}) {
   const a = Number(opts.a)
   const b = Number(opts.b)
   const breaks = Array.isArray(opts.breaks) ? opts.breaks.filter(isNum) : []
+  // 只把**开区间内部**的已知坏点算作违反；端点上的坏点合法
   const inside = breaks.filter((x) => x > a + 1e-12 && x < b - 1e-12)
   const reasons = []
-  if (inside.length) reasons.push(`区间内部有已知间断 / 不可导点：x = ${inside.map((v) => fmt(v, 4)).join('、')}`)
+  if (inside.length) reasons.push(`开区间内部有已知间断 / 不可导点：x = ${inside.map((v) => fmt(v, 4)).join('、')}`)
 
   const safe = (fn, x) => {
     if (typeof fn !== 'function') return null
@@ -539,25 +546,39 @@ export function checkMvtConditions(opts = {}) {
       return null
     }
   }
-  // 端点单侧：右极限 / 左极限必须等于函数值
+  /**
+   * 端点连续性判据：用 √ε 型的邻域（不是固定容差）。
+   *
+   * 原因：√x 在 0 附近，|√h − 0| = √h，按「相对误差 1e-6」永远判不过；
+   * 但按连续性定义，只要 h → 0 时该差也 → 0 就连续。
+   * 判据统一写成 |f(x±h) − f(x)| ≤ √h·max(1, 本点量级) + 机器噪声。
+   */
+  const h = Math.abs(Number(opts.h ?? 1e-8))
+  const tolOf = (val) => {
+    const scale = Math.max(1, Math.abs(Number.isFinite(val) ? val : 0), Number.isFinite(val) ? 0 : 0)
+    return Math.sqrt(h) * scale * 4 + 1e-9 * scale
+  }
+  const near = (val, lim) => Math.abs(lim - val) <= tolOf(val)
+  // 端点：右极限 / 左极限必须等于函数值（单侧连续性）
   if (typeof opts.rightAt === 'function') {
     const lim = safe(opts.rightAt, a)
     const val = safe(opts.fAt, a)
-    if (lim === null || val === null || Math.abs(lim - val) > 1e-6 * Math.max(1, Math.abs(val))) {
+    if (lim === null || val === null || !near(val, lim)) {
       reasons.push(`在左端点 a = ${fmt(a, 4)} 处不（右）连续`)
     }
   }
   if (typeof opts.leftAt === 'function') {
     const lim = safe(opts.leftAt, b)
     const val = safe(opts.fAt, b)
-    if (lim === null || val === null || Math.abs(lim - val) > 1e-6 * Math.max(1, Math.abs(val))) {
+    if (lim === null || val === null || !near(val, lim)) {
       reasons.push(`在右端点 b = ${fmt(b, 4)} 处不（左）连续`)
     }
   }
   return {
     ok: reasons.length === 0,
     analyticKnown: inside.length === 0,
-    reasons
+    reasons,
+    endpointBad: breaks.filter((x) => Math.abs(x - a) <= 1e-12 || Math.abs(x - b) <= 1e-12)
   }
 }
 
@@ -584,24 +605,52 @@ export const INDETERMINATE = {
  *   - `derivRatioDiverges`：f′/g′ 自己不存在或振荡 → 洛必达给不出结论；
  *   - `circular`：f′/g′ 只是原来比值的常数倍（例如 eˣ/x 反复求导仍是 eˣ/x）→ 越算越回头。
  */
+/**
+ * 两个数的比值，**保留 ±∞**（∞/有限 = ∞）。
+ * 只有「分母为 0」或「分子分母同时为无穷（∞/∞ 无法直接约掉）」时才返回 null。
+ */
+function ratioOf(a, b) {
+  if (a === null || b === null) return null
+  if (b === 0) return null
+  if (!Number.isFinite(a) || !Number.isFinite(b)) {
+    // ∞ / ∞ 或 ∞ / 0：单点取值说明不了问题，交给未定式判定去处理
+    if (!Number.isFinite(a) && !Number.isFinite(b)) return null
+    if (b === 0) return null
+    return a > 0 ? Infinity : -Infinity
+  }
+  return a / b
+}
+
 export function lhopitalTrace(spec, opts = {}) {
   const x0 = Number(spec.x0 ?? 0)
   const side = spec.side === 'left' ? -1 : 1
   const steps = Math.max(4, Math.min(60, Math.round(opts.steps ?? 24)))
+  /**
+   * 逼近方向：
+   *  - 有限点：t 是**离 x₀ 的距离**，从 from 缩到 to（对数等距），x = x₀ ± t；
+   *  - x → +∞：t 就是 x 本身，从 from 增大到 1/to（参数名沿用 to，表示「最终的距离」）。
+   *
+   * 两种模式下 rows 里都有 t 与 x。**只有有限点模式**能用「t 单调下降」判断逼近方向，
+   * 所以这里额外给 byInfinity 标记，让调用方不必猜。
+   */
+  const byInfinity = spec.atInfinity === true
   const from = Number(opts.from ?? 1)
   const to = Number(opts.to ?? 1e-6)
-  if (!isNum(from) || !isNum(to) || !(from > to) || !(to > 0)) {
-    return { rows: [], note: '逼近路径参数无效' }
-  }
+  const valid = byInfinity
+    ? isNum(from) && isNum(to) && from > 0 && to > from
+    : isNum(from) && isNum(to) && to > 0 && from > to
+  if (!valid) return { rows: [], note: '逼近路径参数无效', byInfinity }
   const rows = []
   for (let i = 0; i < steps; i += 1) {
+    // 对数等距：byInfinity 时 x 从 from 增长到 to，否则 t 从 from 缩小到 to
     const t = from * Math.pow(to / from, i / (steps - 1))
-    const x = x0 + side * t
+    const x = byInfinity ? t : x0 + side * t
+    // ±∞ 是有效取样值（eˣ 在 x = 1e6 处会溢出），这里不能被抹成 null
     const ev = (fn) => {
       if (typeof fn !== 'function') return null
       try {
         const v = fn(x)
-        return isNum(v) ? v : null
+        return typeof v === 'number' && !Number.isNaN(v) ? v : null
       } catch {
         return null
       }
@@ -610,8 +659,8 @@ export function lhopitalTrace(spec, opts = {}) {
     const gv = ev(spec.g)
     const dfv = ev(spec.df)
     const dgv = ev(spec.dg)
-    const ratio = fv !== null && gv !== null && gv !== 0 ? fv / gv : null
-    const ratioDeriv = dfv !== null && dgv !== null && dgv !== 0 ? dfv / dgv : null
+    const ratio = ratioOf(fv, gv)
+    const ratioDeriv = ratioOf(dfv, dgv)
     rows.push({ t, x, f: fv, g: gv, df: dfv, dg: dgv, ratio, ratioDeriv })
   }
 
@@ -630,8 +679,13 @@ export function lhopitalTrace(spec, opts = {}) {
 
   return {
     rows,
+    byInfinity,
     trend: { ratio: a, ratioDeriv: b },
-    note: rows.length ? `沿 ${side > 0 ? '右侧' : '左侧'}逼近，距离从 ${fmt(from, 2)} 缩到 ${fmt(rows[rows.length - 1].t, 2)}` : ''
+    note: rows.length
+      ? byInfinity
+        ? `沿 x → +∞ 逼近，x 从 ${fmt(rows[0].x, 3)} 增到 ${fmt(rows[rows.length - 1].x, 3)}`
+        : `沿 ${side > 0 ? '右侧' : '左侧'}逼近，距离从 ${fmt(from, 2)} 缩到 ${fmt(rows[rows.length - 1].t, 2)}`
+      : ''
   }
 }
 
