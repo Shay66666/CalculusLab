@@ -1,6 +1,6 @@
 # 开发进度 · Calculus Lab
 
-> 版本 **v0.3.1** ｜ 最后更新：2026-12-09
+> 版本 **v0.4.0** ｜ 最后更新：2026-12-09
 
 ---
 
@@ -12,12 +12,13 @@
 | 第二阶段 | 黎曼和与定积分定义 | ✅ v0.2.0 已完成 |
 | 第三阶段 | 变上限积分与微积分基本定理 | ✅ v0.2.1 已完成 |
 | 第四阶段 | **导数与微分：切线斜率、左右导数、导函数生成** | ✅ v0.3.0 已完成 |
-| 第五阶段 | 原函数与导函数联动、中值定理 | ⬜ 未开始 |
-| 第六阶段 | 定积分的几何应用 / 旋转体体积 | ⬜ 未开始 |
-| 第七阶段 | 函数与极限（其余 4 个实验） | ⬜ 未开始 |
-| 第八阶段 | 多元微积分 / 级数 / 微分方程（7 个实验） | ⬜ 未开始 |
+| 第五阶段 | **一维运动学：物理情景与数学建模（s / v / a）** | ✅ v0.4.0 已完成 |
+| 第六阶段 | 原函数与导函数联动、中值定理 | ⬜ 未开始 |
+| 第七阶段 | 定积分的几何应用 / 旋转体体积 | ⬜ 未开始 |
+| 第八阶段 | 函数与极限（其余 4 个实验） | ⬜ 未开始 |
+| 第九阶段 | 多元微积分 / 级数 / 微分方程（7 个实验） | ⬜ 未开始 |
 
-课程地图共 **8 章 25 个实验**，当前 **4 / 25 已上线**（16%）。
+课程地图共 **9 章 30 个实验**，当前 **5 / 30 已上线**（17%）。
 未上线的 21 个实验在导航中保留入口并标注「待开发」，点击后进入统一的计划页，说明该实验将覆盖的知识点 —— 没有内容就不做成可点的假控件。
 
 **版本轨迹**
@@ -31,6 +32,7 @@
 | v0.2.1 | **新增变上限积分与微积分基本定理实验**：累积积分内核 `src/core/accumulation.js`、双画板横轴联动、可拖上限、差商/中心差分独立检验、h 误差扫描、8 组预设（含 `sign(x)` 反例）；内核用例 100 → **132** |
 | v0.3.0 | **新增导数与微分实验**：导数内核 `src/core/differentiation.js`（Ridders 自适应差分、左右导数、可导性五分类、导函数断开、符号求导独立验证）、上下双画板 f / f′ 联动、微分与局部线性近似、误差随 Δx 变化图、12 组预设（含 `\|x\|`、`∛x`、`x²sin(1/x)`）；内核用例 132 → **199** |
 | v0.3.1 | **导数内核与教学内容专项修复**：删除全部绝对大小阈值，改跨尺度趋势判定；修复 `sin(1000x)` 收敛到 273、`log x`@1e-5 误判垂直切线、`tanh(1e6x)` 误判跳跃、`x+Δx===x` 返回假 0、`x²sin(1/x)` 补定义后 f′(0) 报 0.0025；误差分析不再为不可导点编造参照值；预设身份与切点分离；新增 `AGENTS.md` 与 `docs/ROADMAP.md`；内核用例 199 → **240** |
+| v0.4.0 | **新增一维运动学实验**：运动学内核 `src/core/kinematics.js`（三模型 `s/v/a`、自适应 Simpson、折返点与持续静止判定、加速判据、**解析与数值互相独立**的闭环验证）+ 仿真道路与质点（SVG）+ `s(t)/v(t)/a(t)` 三图联动 + 位移与累计路程分离 + 8 组教学预设 + 数据记录与 CSV 导出；同版本修导数内核 6 处小范围问题（尖角判等尺度、导函数连续性多尺度化、`x=1e16` 误判孤立点、补定义误伤区间、`log x` 的 `exactDf` 越界外推、二阶误差表述）；内核用例 240 → **295**（导数 108 → 120，新增运动学 43） |
 
 ---
 
@@ -542,6 +544,104 @@
 
 ---
 
+## 五之二、第五阶段（v0.4.0）：一维运动学
+
+基线 `ec09964`（v0.3.1）。这一阶段做两件事：**先修导数内核 6 处小范围问题**（不改架构、不重写内核），
+再**新增一个实验**——物理情景与数学建模的第一站：一维运动学。
+
+### 5.2.1 先修的 6 条（导数内核）
+
+| # | 原来的错误行为 | 现在的做法 | 测试 |
+| --- | --- | --- | --- |
+| 1 | `classifyPoint` 比较左右导数时，容差 `scale` 里含 `Math.abs(fx)` ⇒ `1 + 1e-6·\|x\|` 在 0 处 `fx = 1`，容差被抬到 1e-5，左右相差 2e-6 的尖角被判成「可导，导数 0」 | `scale` 只取**导数自身**的量级；舍入项单列 `64·ε·max(\|fx\|, scale)` | 导数-117 |
+| 2 | `checkDerivativeContinuity` 只比两个固定邻域 + 固定差分步长 ⇒ `1e9 + x`（导函数恒为 1，连续）与 `tanh(1e6x)` 都被误报「不连续」 | 重写为 **18 档几何阶梯 × 粗/细双步长**：粗步长 `d/2`、细步长 `d²/64`（保证 `h ≪ d²` 才测得到局部导数）；每档扣掉舍入噪声下限 `8ε\|f\|/(2h)`；再用「粗/细一致性」标记剔除被区间平均伪造出来的收敛 | 导数-113/114/115 |
+| 3 | 判不出时直接返回「不连续」，等于把「看不见」当成「不存在」 | 新增 `continuous: null` 出口 + 一句人话说明（`tanh(1e15x)`、`1e16 + x` 走这条） | 导数-116 |
+| 4 | `f(x) = x` 在 `x = 1e16` 被判「孤立点」 | 新增 `resolution-limited` 原因：`x ± Δx === x` 是**浮点分辨率**限制，不是数学上的孤立点，也不是「导数为 0」 | 导数-118 |
+| 5 | `useDerivative.js` 的补定义用 `Math.abs(x - patch.x) < 1e-12` ⇒ 会把 `[patch.x − 1e-12, patch.x + 1e-12]` **一整段**改成补定义值 | `core/differentiation.js` 新增纯函数 `withPatch(evaluate, patch)`，判定改 `x === px`；**绘图吸附容差与数学求值彻底分离**（`patchSnapTolerance()` 只用于界面吸附）；`exactDerivativeAt` 同步改严格比较 | 导数-109/110/111/112 |
+| 6 | `log(x)` 的 `exactDf` 在 `x < 0` 时也返回 `1/x`（越界外推） | 改 `(x) => (x > 0 ? 1 / x : NaN)`，TeX 补 `(x>0)` | 导数-119 |
+| 7 | `theory.js` 无条件写「步长缩小 10 倍、误差约缩小 100 倍」 | 补前提「二阶项非零且已进入渐近范围」，四处（note / caption / list / hint）全部改 | 导数-120 |
+
+导数用例 108 → 120，**原有 108 条一条未改**。
+
+### 5.2.2 新增：一维运动学
+
+**新增（11 个文件）**
+
+| 文件 | 规模 | 说明 |
+| --- | --- | --- |
+| `src/core/kinematics.js` | 888 行 | 运动学内核（纯函数）：三模型、自适应 Simpson、折返点/静止判定、闭环验证 |
+| `src/graphics/kinematicsPainter.js` | 343 行 | 纯几何：仿真道路与箭头、三图面板、面积分块（不碰 DOM） |
+| `src/experiments/kinematics/KinematicsLab.vue` | 528 行 | 舞台：仿真 + 三图 + 控制条 + 原理面板 |
+| `src/experiments/kinematics/SimulationStage.vue` | 315 行 | SVG 仿真区：道路 / 刻度 / 质点 / 速度与加速度箭头 / HUD |
+| `src/experiments/kinematics/TripleChart.vue` | 451 行 | 纯 SVG 三图 + 共享游标 + 拖动改时刻 + 滚轮缩放 |
+| `src/experiments/kinematics/KinematicsInspector.vue` | 596 行 | 右侧：预设 / 参数 / 读数 / 闭环验证 / 数值分析 / 数据记录 / 显示开关 |
+| `src/experiments/kinematics/useKinematics.js` | 554 行 | 控制器：物理时间推进、模型、记录、CSV、本机存档 |
+| `src/experiments/kinematics/presets.js` | 481 行 | 8 组预设（背景 / 假设 / 推导 / 参数说明 / 探究任务 / `expect`） |
+| `src/experiments/kinematics/theory.js` | 280 行 | 8 段教学内容 + 10 道思考题 |
+| `src/experiments/kinematics/csv.js` | 80 行 | 记录 → CSV（带单位、模型参数、逐行数值状态） |
+| `tests/kinematics.test.mjs` | 583 行 | 43 条用例 |
+
+**改动（5 个源文件）**
+
+| 文件 | 改动 |
+| --- | --- |
+| `src/experiments/registry.js` | 注册 `kinematics` 异步组件（`delay: 120`, `timeout: 20000`） |
+| `src/data/curriculum.js` | 新增 `ch-09`「物理情景与数学建模」+ `kinematics`（`status: 'ready'`）+ 4 个 planned 入口；统计改为 `{ total: 30, ready: 5, chapters: 9 }` |
+| `src/components/ui/Icon.vue` | 新增 `download` 图标（CSV 导出按钮用） |
+| `package.json` | `version` → `0.4.0`；`test` 加入 `tests/kinematics.test.mjs` |
+| `scripts/verify-kinematics.mjs` | 新增（280 行）：16 组 Playwright 断言 |
+
+**未改动**：`src/core/expression.js`、`analysis.js`、`integration.js`、`accumulation.js`、`latex.js`、
+`src/graphics/board.js`、`curvePainter.js`、`riemannPainter.js`、`accumulationPainter.js`、
+`derivativePainter.js`、`src/experiments/function-plotter/*`、`riemann/*`、`accumulation/*`、
+`derivative/*`（仅 `useDerivative.js` / `presets.js` / `theory.js` 因 6 条修复而动）、
+`src/components/**`（除 `Icon.vue`）、`src/composables/*`、`src/styles/*`、`src/router/index.js`、
+`vite.config.js`、`tests/core.test.mjs`、`tests/integration.test.mjs`、`tests/accumulation.test.mjs`。
+
+### 5.2.3 运动学内核的关键设计
+
+1. **三个取值函数，不是三套代码**。`s / v / a` 三个函数可以只给一部分，缺的由另一部分推出；
+   三张图、游标、面积、闭环验证因此只有一份实现。
+2. **`stateAt(t)` 分四级状态**：`ok` / `singular`（只有加速度缺失）/ `uncertain`（无闭式解）/ `undefined`。
+   把「没定义」和「只是加速度没定义」混为一谈，会让制动模型在 `t*` 整行读数变成 `—`。
+3. **`findZeros` 返回 `{points, intervals}`**：制动模型在 `[4, 10]` 上速度恒为 0，
+   如果把这一段当成几百个孤立零点，积分区间会被切碎，位移和路程都会算错。
+4. **判零用模型自身的尺度**：`vTol = 1e-9 · v_max`，不用绝对阈值。
+5. **`stationaryKindAt` 用邻域采样判五种情形**：`interval` / `stopping` / `starting` / `turning` / `instant`。
+   邻域跨度取 `(tmax − tmin)·1e-3`，两侧各取 `[1, 0.5, 0.2]` 三档 —— 1e-6 的跨度会把制动 `t = 4` 判成「瞬时静止」。
+6. **分段点不给数值导数**：`verifyClosure(t*)` 直接返回「该时刻是分段点，导数不存在」，
+   而不是让数值差分给出左右混合的假数字（实测 6.7e-5）。
+7. **物理时间与播放时间分离**：`tick` 里 `dt = min(0.25, (ts − lastTs)/1000)`，`stepBy(dt * speed)`。
+   倍速只改变观看速度；`dt` 上限保证切后台再回来不会一次跳很远。
+
+### 5.2.4 教学内容
+
+`theory.js` 八段固定结构：实际问题 → 模型假设 → 变量与单位 → 数学建模 → 公式推导 →
+动态仿真 → 参数探究 → 模型评价，另加 **10 道思考题**（位移与路程、加速减速判据、
+`v = 0` 的三种含义、微积分闭环为什么能验证、分段点不可导、变加速公式的适用边界、
+简谐运动的相位、数值误差的来源、模型假设的作用、初值的作用）。
+
+每个预设还单独带 `background` / `assumptions` / `derivation` / `paramNotes` / `tasks` 五段。
+
+### 5.2.5 本阶段实测数据
+
+| 项目 | 结果 |
+| --- | --- |
+| `s = 8t − t²` 在 `t = 8` | 位移 0 m、累计路程 32 m（两个数分开显示） |
+| 折返点 | `t = 4`，折返位置 16 m |
+| 制动模型 | `t* = 4` 停下，位置停在 16；`t = t*` 加速度显示「不存在」 |
+| `s* = v₀²/(2b)` | 改参数后 `t*` 与 `s*` 同步变化 |
+| 加速判据 | `v < 0, a < 0` → 判**加速**；`a < 0` 单独不构成减速 |
+| 闭环四式 | 八组预设全部满足，容差 1e-6 |
+| 倍速 | 0.25×–4× 下同一物理时刻的读数完全不变 |
+| 单元测试 | **295 / 295 通过**（原 252 + 新 43） |
+| 生产构建 | `✓ built in 6.79s`，`KinematicsLab` 64.84 kB / gzip 31.88 kB |
+| 浏览器实测 | `verify-kinematics.mjs` **16 组全部通过**，0 控制台错误 |
+| 移动端 | 390 px 下无横向溢出（实测 0 px） |
+| 已有实验回归 | 动态函数绘制 / 黎曼和 / 变上限积分 / 导数定义 四个实验均正常渲染 |
+
+---
+
 ## 六、待开发清单
 
 | 章节 | 实验 | 状态 |
@@ -561,11 +661,17 @@
 | 06 多元函数微积分 | 偏导数、二重积分、三维曲面 | 待开发（3 个） |
 | 07 无穷级数 | 部分和收敛、幂级数 | 待开发（2 个） |
 | 08 微分方程 | 斜率场、欧拉法 | 待开发（2 个） |
+| 09 物理情景与数学建模 | 一维运动学（位置 / 速度 / 加速度） | ✅ v0.4.0 |
+| 09 物理情景与数学建模 | 抛体运动与二维轨迹 | 待开发（1 个） |
+| 09 物理情景与数学建模 | 最优化建模（从导数到极值） | 待开发（1 个） |
+| 09 物理情景与数学建模 | 相关变化率 | 待开发（1 个） |
+| 09 物理情景与数学建模 | 累积量与总量 | 待开发（1 个） |
 
-下一步建议做「原函数与导函数联动」：`differentiation.js` 已经能可靠给出 f′ 曲线，
+下一步建议做「最优化：从导数到极值」（`v0.4.1`）：`differentiation.js` 已经能可靠给出 f′ 曲线，
 `sampleDerivative` 的断开机制可以直接复用；这个实验的难点不在数值，而在**全局对应关系**
 （f′ 的符号 ↔ f 的单调性、f′ 的零点 ↔ f 的极值、f″ 的符号 ↔ f 的凹凸性），
-需要一个新的「三联动」布局，但不涉及新的数学内核。
+需要一个新的「三联动」布局，但不需要新的数学内核。
+另外要守住两条：`f′(x₀) = 0` 只是驻点不是极值（`x³` 在 0），端点与不可导点也可能是极值点（`|x|` 在 0）。
 
 ---
 
@@ -574,24 +680,25 @@
 ### 单元测试（`npm test`）
 
 ```
-# tests 240
-# pass 240
+# tests 295
+# pass 295
 # fail 0
 # cancelled 0
 # skipped 0
-# duration_ms 2329.33
+# duration_ms 2293.73
 ```
 
 | 文件 | 用例数 | 说明 |
 | --- | --- | --- |
-| `tests/core.test.mjs` | 45 | v0.1.0 起累积，v0.1.1 补到 45；**v0.2.0 / patch.1 / v0.2.1 / v0.3.0 均未改动任何一条** |
+| `tests/core.test.mjs` | 45 | v0.1.0 起累积，v0.1.1 补到 45；**v0.2.0 / patch.1 / v0.2.1 / v0.3.0 / v0.3.1 / v0.4.0 均未改动任何一条** |
 | `tests/integration.test.mjs` | 55 | v0.2.0 新增 37 条，patch.1 追加 18 条 |
 | `tests/accumulation.test.mjs` | 32 | v0.2.1 新增 32 条 |
-| `tests/differentiation.test.mjs` | 108 | v0.3.0 新增 67 条；v0.3.1 追加 41 条回归 |
+| `tests/differentiation.test.mjs` | 120 | v0.3.0 新增 67 条；v0.3.1 追加 41 条回归；v0.4.0 追加 12 条回归 |
+| `tests/kinematics.test.mjs` | 43 | v0.4.0 新增 43 条 |
 
 v0.1.0 为 29 条，v0.1.1 增加到 45 条（新增 16 条，其中 2 条是原有断言随 `domain` 结构变化而更新）。
 v0.2.0 增加到 82 条，v0.2.0-patch.1 增加到 100 条，v0.2.1 增加到 132 条，v0.3.0 增加到 199 条，
-v0.3.1 增加到 240 条 —— **旧用例一条未删、一条断言未放宽**。
+v0.3.1 增加到 240 条，v0.4.0 增加到 295 条 —— **旧用例一条未删、一条断言未放宽**。
 
 v0.3.1 唯一的既有断言变更是 `导数-45`：它原本要求「没有解析参照值时退回自适应差分并标注
 `adaptive`」，而这正是本次要修的错误行为。改写后断言「未确认可导 ⇒ `reference === null`、
@@ -1065,6 +1172,47 @@ Vite 已把它提取为公共 chunk `integration-*.js`（22.23 kB），不再重
 
 ---
 
+### v0.4.0 导数修复与运动学（#93–#112）
+
+前 7 条是导数内核的小范围修复（详细对照见 5.2.1），后 13 条是运动学开发过程中踩的坑。
+这一版的共同教训是：**「有值」不等于「有意义」** —— 分段点上的数值导数、恒零区间里的
+几百个零点、`v = 0` 的单个采样点，都能算出一个数，但那个数回答的不是要问的问题。
+
+| # | 现象 | 根因 | 修复 |
+| --- | --- | --- | --- |
+| 93 | `1 + 1e-6·\|x\|` 在 0 处被判「可导，导数 0」 | `classifyPoint` 的 `scale` 里混进了 `Math.abs(fx)`，`fx = 1` 把容差抬到 1e-5 | `scale` 只取导数自身量级，舍入项单列；`导数-117` |
+| 94 | `1e9 + x`（导函数恒为 1）与 `tanh(1e6x)` 被判**导函数不连续** | `checkDerivativeContinuity` 只有两个固定邻域 + 一个固定差分步长，分子被舍入噪声支配 | 18 档几何阶梯 × 粗/细双步长 + 舍入噪声下限 + 粗/细一致性；`导数-113/114` |
+| 95 | 判不出连续性时直接报「不连续」 | 没有 `null` 出口 | 新增 `continuous: null` + 人话说明；`导数-116` |
+| 96 | `f(x) = x` 在 `x = 1e16` 被判「孤立点」 | 把「`x ± Δx === x`」当成了数学性质 | 新增 `resolution-limited` 原因，明确写「这是浮点分辨率的限制」；`导数-118` |
+| 97 | 补定义把 `[x − 1e-12, x + 1e-12]` **一整段**改成补定义值 | 判定用 `Math.abs(x - patch.x) < 1e-12`，把绘图吸附容差当成了数学求值容差 | 纯函数 `withPatch` 用 `x === px`；吸附容差只留在界面层；`导数-109/110/111/112` |
+| 98 | `log(x)` 的 `exactDf` 在 `x < 0` 也返回 `1/x` | 解析导数越界外推 | `(x) => (x > 0 ? 1 / x : NaN)`；`导数-119` |
+| 99 | 教学文案无条件写「步长缩小 10 倍、误差缩小 100 倍」 | 漏了「二阶项非零且已进入渐近范围」这个前提 | 四处全部补前提；`导数-120` |
+| 100 | `node --test` 加载 `presets.js` 报 `ERR_MODULE_NOT_FOUND` | 用了 Vite 别名 `@/core/kinematics`，Node ESM 不认 | 改相对路径 `../../core/kinematics.js`，并在文件头注释写明原因 |
+| 101 | 制动模型在 `[4, 10]` 上报出几百个零点，积分被切碎，位移与路程全错 | `findZeros` 把「恒零区间」当成「一堆孤立零点」 | 返回 `{points, intervals}`，长度 ≥ 2 的连续零段归入 `intervals`；`运动-27` |
+| 102 | 制动模型在 `t = 4` 整行读数变成 `—` | `stateAt` 把「加速度 NaN」当成「位置和速度也没有」 | 拆成三级：位置/速度缺失 → `undefined`；仅加速度缺失 → `singular`；无闭式解 → `uncertain`；`运动-20` |
+| 103 | 制动 `t = 4` 被 `stationaryKindAt` 判成「瞬时静止」 | 邻域跨度只有 `1e-6`，看不到「之后一直不动」 | 跨度改 `(tmax − tmin)·1e-3`，两侧各取 `[1, 0.5, 0.2]` 三档，新增 `stopping` / `starting`；`运动-14/19` |
+| 104 | 加速度不存在时界面显示「状态未知」 | `motionLabelAt` 只认 `v` 与 `a` 都有值的分支 | 加速度缺失时返回「加速度不存在」；`运动-43` |
+| 105 | Vite 报 `invalid JS syntax`，`theory.js` / `presets.js` 编译失败 | 批量删除 Markdown 粗体 `**` 的脚本把 `/**` 注释开头也删了 | 把单独一行的 `/` 还原为 `/**`、`/ xxx */` 还原为 `/** xxx */`；之后不再用脚本批量改注释密集的文件 |
+| 106 | `KinematicsLab.vue` 报图标不存在 | 用了不存在的 `chevronLeft` / `chevronRight` | 改为已有的 `arrowLeft` / `arrowRight` |
+| 107 | 模板里 `api.loop.value = !api.loop.value` 不生效 | 模板中 `api.loop` 已自动解包，再写 `.value` 是错的 | 新增 `toggleLoop()` 并导出；模板只调方法 |
+| 108 | `运动-23` 断言 `1e-12` 失败 | 断点本身的值以 O(h) 权重污染了积分结果 | 容差改为 `1e-5`，并在注释里写明「断点处的权重是 O(h)」 |
+| 109 | `运动-34` braking 的 `v = s′` 给出解析 0 / 数值 6.7e-5 | `t = 4` 是分段点，数值微分把左右两侧混在一起 | `verifyClosure` 在断点直接返回「该时刻是分段点，导数不存在」，`numeric = null` |
+| 110 | `运动-35` cubic 的 `zeroTimes` 期望 `[]`，实际 `[0]` | `v = 3kt²` 在定义域起点就是 0 | 预设 `expect.zeroTimes` 改为 `[0]` 并加注释说明「起点零点也算零点」 |
+| 111 | `运动-42`「`t = 2` 比 `t = 6` 更靠右」失败 | `s = 8t − t²` 在 `t = 2` 与 `t = 6` 的位置都是 12 | 改比 `t = 8`（`s = 0`），顺便把这个巧合写进注释 —— 它正好说明「位置相同不代表状态相同」 |
+| 112 | 浏览器实测脚本报 `Node is not an HTMLElement`；「记录当前时刻」按钮点不到；`function-plotter` 回归检查找不到绘图节点 | ① SVG 元素不能用 `innerText`；② 折叠面板未展开时按钮不可见；③ 选择器与其它脚本不一致 | ① 改 `evaluate(el => el.textContent)`；② 新增 `ensureOpen(title)`，只在 `.cs__body` 不可见时才点 `.cs__head`；③ 统一用 `.stage__canvas svg, .board svg, .pane__board` |
+
+**这一版最重要的三条方法论**：
+
+1. **分段点上没有导数，这不是「算得不够准」。** 数值微分在 `t = t*` 会给出一个左右混合的值
+   （实测 6.7e-5），它既不是左导数也不是右导数，也没有任何物理含义。
+   正确做法是承认「该时刻导数不存在」，而不是把那个数交给学生。
+2. **「区间恒为零」和「一堆零点」是两种不同的东西。** 前者是一段静止，后者是反复折返。
+   混在一起会让积分被切碎几百段，而且界面上完全看不出异常 —— 只有位移和路程的数字悄悄错了。
+3. **判零必须相对于模型自身的尺度。** 用 `1e-9` 当绝对阈值，会让慢速运动的真实速度被判成静止；
+   用 `1e-9 · v_max` 才既不会误判静止，也不会把数值噪声当成运动。
+
+---
+
 ## 九、已知问题与后续优化
 
 1. **数值结论不是符号推导** —— 定义域、零点、极值、间断点都是当前视窗内的数值估计，
@@ -1145,9 +1293,63 @@ Vite 已把它提取为公共 chunk `integration-*.js`（22.23 kB），不再重
 25. **`integration.js` 的 `fontsize` 类型告警仍在** —— 来自共享 `src/graphics/board.js`
     把数值传给 JSXGraph 的 `fontSize`，属平台既有行为，本阶段未改动（改动会影响所有实验的字号）。
 
+一维运动学实验（v0.4.0）的边界：
+
+26. **判零是相对的** —— `vTol = 1e-9 · v_max`，用模型自身的速度峰值做尺度。
+    「几乎静止但没完全停」会被判为静止，这是刻度问题不是数学错误，界面上把判据写出来。
+27. **折返 / 持续静止靠邻域采样** —— 两侧各取三档邻域，能区分四种情形；
+    但静止区间比邻域跨度还短（例如只在 1e-6 内速度为零）时会退化为「瞬时静止」。
+28. **加速度不存在是合法结论** —— 分段点处 `status: 'singular'`，界面显示「加速度不存在」，
+    加速度图在此断开，不补 0、不强连曲线。
+29. **自定义函数入口未开放** —— 目前只能在预设上调参数，没有任意 `s(t)` / `v(t)` / `a(t)` 输入框。
+    开放前需要一套「表达式 → 可积性预检」，否则用户随手写的振荡函数会让积分静默失败。
+30. **仿真忽略真实车辆动力学** —— 质点无大小、无转动惯量、无轮胎滑移、不计空气阻力。
+    模型假设写在每个预设的 `assumptions` 里，学生需要知道这是**模型**而不是现实。
+
 ---
 
-## 九之零、v0.3.1 修改文件清单
+## 修改文件清单 · v0.4.0
+
+基线 `ec09964`（v0.3.1）。这一版有两件事：**导数内核 6 条小范围修复** + **新增一维运动学实验**。
+逐文件说明见 5.2.1 与 5.2.2，这里只补两张「可能影响其它实验」的表。
+
+**因导数修复而改动的文件（7 个）**
+
+| 文件 | 改动 | 规模 |
+| --- | --- | --- |
+| `src/core/differentiation.js` | `classifyPoint` 的判等尺度、`checkDerivativeContinuity` 全文重写（18 档 × 粗/细双步长 + 噪声下限 + 粗/细一致性）、`oneSidedDerivative` 新增 `resolution` 失败类型、新增纯函数 `withPatch`、`confidence` 的相对误差在导数为 0 时记为 0 | 1255 → 约 1990 行 |
+| `src/experiments/derivative/useDerivative.js` | evaluator 改为严格点求值（`withPatch`）；新增 `patchSnapTolerance()` / `snapToPatch()`（**绘图吸附与数学求值分离**）；`exactDerivativeAt` 改 `x === patch.x`；`rebuildNow` 新增孤立点绘制 | +45 行 |
+| `src/experiments/derivative/presets.js` | `logarithm.exactDf` 加 `x > 0` 守卫，TeX 补 `(x>0)` | 2 行 |
+| `src/experiments/derivative/theory.js` | 4 处补「二阶项非零且进入渐近范围」前提 | 4 行 |
+| `src/graphics/derivativePainter.js` | 新增 `isolatedPoints` 与 `setIsolated()`（实心点，`layer: 9`），`_applyVisibility` 同步可见性 | +20 行 |
+| `tests/differentiation.test.mjs` | 追加 `导数-109`–`导数-120`（12 条回归），**原有 108 条一条未改** | 981 → 1113 行 |
+| `package.json` | `version` → `0.4.0`；`test` 加入 `tests/kinematics.test.mjs` | 2 行 |
+
+**新增截图（7 张）**：`docs/screenshots/v0.4.0-kinematics-default.png`、`-presets.png`、`-turning.png`、
+`-braking.png`、`-closure.png`、`-records.png`、`-mobile.png`。
+
+**文档**
+
+| 文件 | 改动 |
+| --- | --- |
+| `README.md` | 版本 → v0.4.0；新增第 8 节「一维运动学」（功能对照 / 内核表 / 三模式 / 8 组预设 / 截图）；原 8–14 节顺延为 9–15；目录树补运动学文件；测试 240 → 295 并新增「运动学内核的 43 条用例」；已知限制补 9 条运动学边界；后续路线重排 |
+| `docs/PROGRESS.md` | 本文件：版本轨迹 + 新增「五之二」阶段小节 + 问题表 #93–#112 + 文件清单 |
+| `AGENTS.md` | 新增 2.9（物理量不得来自绘图裁剪值）、2.10（解析与数值必须真独立）、2.11（运动学三条判据）、2.12（分段点加速度不存在）；新增 3.4 / 3.5（运动学预设字段与红线）；交付检查加入 `verify-kinematics.mjs`；红线从 10 条扩到 15 条 |
+| `docs/ROADMAP.md` | v0.4.0 从「下一阶段」移入「已完成」；技术债补两条运动学项 |
+
+**未改动**：`src/core/expression.js`、`analysis.js`、`integration.js`、`accumulation.js`、`latex.js`、
+`src/graphics/board.js`、`curvePainter.js`、`riemannPainter.js`、`accumulationPainter.js`、
+`src/experiments/function-plotter/*`、`riemann/*`、`accumulation/*`、
+`src/experiments/derivative/DerivativeLab.vue`、`DerivativeInspector.vue`、`DerivativeTransport.vue`、
+`SweepChart.vue`、`src/components/**`（除 `Icon.vue`）、`src/composables/*`、`src/styles/*`、
+`src/router/index.js`、`vite.config.js`、`tests/core.test.mjs`、`tests/integration.test.mjs`、
+`tests/accumulation.test.mjs`。
+
+四个已有实验的行为、界面、存档格式全部保持不变（浏览器实测逐个打开，0 error）。
+
+---
+
+## 修改文件清单 · v0.3.1
 
 基线 `d638f31`。**不加新实验、不改架构、不改 UI 风格**，只修数学内核与教学内容的错误。
 
@@ -1187,7 +1389,7 @@ Vite 已把它提取为公共 chunk `integration-*.js`（22.23 kB），不再重
 
 ---
 
-## 九之一、v0.3.0 修改文件清单
+## 修改文件清单 · v0.3.0
 
 基线 `ffb5745`。**只新增一个实验**，不改架构、路由结构、样式主题或其它实验。
 
@@ -1235,7 +1437,7 @@ Vite 已把它提取为公共 chunk `integration-*.js`（22.23 kB），不再重
 
 ---
 
-## 九之二、v0.2.1 修改文件清单
+## 修改文件清单 · v0.2.1
 
 基线 `3680141`。**只新增一个实验**，不改架构、路由结构、样式主题或其它实验。
 
@@ -1280,7 +1482,7 @@ Vite 已把它提取为公共 chunk `integration-*.js`（22.23 kB），不再重
 
 ---
 
-## 九之三、v0.2.0-patch.1 修改文件清单
+## 修改文件清单 · v0.2.0-patch.1
 
 基线 `4c6cad2`。**只动 3 个源文件**，没有新增文件，没有改架构、路由、样式主题或其它实验。
 
@@ -1302,7 +1504,7 @@ Vite 已把它提取为公共 chunk `integration-*.js`（22.23 kB），不再重
 
 ---
 
-## 十、v0.2.0 修改文件清单
+## 修改文件清单 · v0.2.0
 
 **新增文件**
 
@@ -1338,7 +1540,7 @@ Vite 已把它提取为公共 chunk `integration-*.js`（22.23 kB），不再重
 
 ---
 
-## 十一、v0.1.1 修改文件清单（存档）
+## 修改文件清单 · v0.1.1（存档）
 
 **核心改动**
 

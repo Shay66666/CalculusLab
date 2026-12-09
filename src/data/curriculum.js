@@ -272,6 +272,55 @@ export const chapters = [
         focus: ['数值解法', '截断误差']
       }
     ]
+  },
+  {
+    id: 'ch-09',
+    index: '09',
+    title: '物理情景与数学建模',
+    subtitle: '把求导与积分用到真实问题上',
+    experiments: [
+      {
+        slug: 'kinematics',
+        title: '一维运动学：位置、速度与加速度',
+        status: 'ready',
+        phase: 'v0.4.0',
+        summary:
+          '三种建模路径（给定 s(t) / v(t) / a(t)）并排呈现，仿真与三图联动，位移与累计路程分别积分，并用独立数值路径核对微积分闭环。',
+        focus: ['v = s′ 与 a = v′', '位移与路程', '加速/减速判据', '折返与静止', '微积分闭环']
+      },
+      {
+        slug: 'projectile',
+        title: '抛体运动（二维）',
+        status: 'planned',
+        phase: 'v0.4.x',
+        summary: '把一维运动学扩展到两个方向：水平匀速、竖直匀加速，合成轨迹。',
+        focus: ['运动的分解', '参数方程', '轨迹方程']
+      },
+      {
+        slug: 'optimization-model',
+        title: '最优化建模：成本、面积与体积',
+        status: 'planned',
+        phase: 'v0.4.1',
+        summary: '从实际问题列目标函数，求导找极值，并检验端点与可行域边界。',
+        focus: ['目标函数', '极值判别', '约束条件']
+      },
+      {
+        slug: 'related-rates',
+        title: '相关变化率',
+        status: 'planned',
+        phase: 'v0.4.2',
+        summary: '两个随时间变化的量通过几何关系相连，用链式法则把变化率串起来。',
+        focus: ['链式法则', '隐函数求导', '变化率']
+      },
+      {
+        slug: 'accumulated-quantity',
+        title: '累积量与总量',
+        status: 'planned',
+        phase: 'v0.4.3',
+        summary: '流量与总量：把「变化率」积起来得到累计量，区分净变化与总流量。',
+        focus: ['净变化', '总流量', '积分建模']
+      }
+    ]
   }
 ]
 

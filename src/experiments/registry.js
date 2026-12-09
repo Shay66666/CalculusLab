@@ -27,6 +27,11 @@ const experimentModules = {
     loader: () => import('./derivative/DerivativeLab.vue'),
     delay: 120,
     timeout: 20000
+  }),
+  kinematics: defineAsyncComponent({
+    loader: () => import('./kinematics/KinematicsLab.vue'),
+    delay: 120,
+    timeout: 20000
   })
 }
 
