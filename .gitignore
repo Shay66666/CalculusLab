@@ -7,6 +7,9 @@ dist/
 dist-ssr/
 *.local
 
+# 交付用压缩包（按需重新打包，不入库）
+/*.zip
+
 # 工具缓存
 .vite/
 node_modules/.vite/
