@@ -60,7 +60,7 @@ const title = computed(() =>
     </div>
 
     <div class="app-header__actions">
-      <span class="chip chip--plain header-phase">v1.0.0-rc.1 · 发布候选</span>
+      <span class="chip chip--plain header-phase">v1.0.0</span>
       <div class="header-sep" />
       <button
         v-if="state.focusMode && isLab"

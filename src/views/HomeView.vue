@@ -209,7 +209,7 @@ const stack = [
       <span class="home-footer__mark">∫</span>
       <p>
         Calculus Lab · 微积分交互式可视化教学平台 ·
-        <span class="mono">v1.0.0-rc.1</span> · 全部 30 个实验
+        <span class="mono">v1.0.0</span> · 全部 30 个实验
       </p>
     </footer>
   </main>

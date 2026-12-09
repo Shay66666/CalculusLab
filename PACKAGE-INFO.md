@@ -1,76 +1,62 @@
-# Calculus Lab v1.0.0-rc.1 审查包（发布准备）
+# Calculus Lab v1.0.0 审查包（正式发布）
 
-> 主题：**发布前收尾 + GitHub Pages 自动部署 + 教师交付材料**
-> 基线：`80737f2`（v1.0.0-rc.1 集中验收）
-> **状态：仍是候选版。未实际部署 —— 当前仓库没有 Git remote，未创建 / 连接 GitHub 仓库。**
+> 主题：**正式发布 v1.0.0**
+> 线上：<https://shay66666.github.io/CalculusLab/>
+> 仓库：<https://github.com/Shay66666/CalculusLab>
+> 基线：`287dc49`（v1.0.0-rc.1）
 
-## 一、发布前收尾
+## 一、线上验收结果
 
 | 项 | 结果 |
 | --- | --- |
-| Playwright 入依赖 | `devDependencies.playwright ^1.65.2`，锁文件同步，测试可复现 |
-| 验收测试改造 | 关键回归改为**直接驱动真实控制器**（网格上限、mesh3d intensity、弧长触顶），不再用模拟数据 |
-| README 精简 | 2401 行 → 约 230 行；旧版全文归档为 `docs/HISTORY.md` |
-| 离线承诺修正 | README / 教师指南 / 首页统一写明「纯前端 ≠ 支持离线，断网刷新会失败」 |
-| 跨浏览器冒烟 | 新增 `scripts/smoke-browsers.mjs`：**Chromium PASS 5/5**；Firefox / WebKit 二进制不可用（如实记录） |
+| `verify-all.mjs`（30 入口 + 交互 + 刷新 + 移动端） | **87 项全过** |
+| `verify-multivariable.mjs`（三维专项） | **39 项全过** |
+| `smoke-browsers.mjs`（跨浏览器） | Chromium **PASS 5/5**；Firefox / WebKit 二进制不可用（如实记录） |
+| 深层路由刷新 | 14 个代表实验逐个刷新：0 个 4xx/5xx、0 个 JS 异常 |
+| 静态资源 | `index-*.js`、`index-*.css`、plotly chunk 全部 200 |
+| 首页 | 200，标题 / 描述 / favicon 正常 |
+| WebGL | 可用 |
 
-**顺带修掉的隐患**：弧长分割数上限在 `ratio` 判据里写死 400、滑块上限却是 200，两者不一致；
-现统一为 `MAX_SEGMENTS = 400`，并把「触顶」定义为「n×2 超过上限、做不出倍率对照」。
+## 二、线上发现并修复的问题
 
-## 二、测试与验收（本地）
+**三维实验首屏卡在「正在加载」**
+
+- 现象：`Error: Async component timed out after 20000ms`，页面停在「正在加载三维绘图…」；
+- 原因：线上需下载 4.7 MB 的 plotly chunk，实测约 15 s，超过 `defineAsyncComponent` 的 20 s 超时；
+- 修复（`d79dfd5`）：全部异步组件 `timeout` 放宽到 60 s（仅兜底）；加载提示写明体积；
+  验收脚本改为**轮询等待出图**（原固定 sleep 在线上会误判）；
+- 复验：`partial-derivative` 14 s 正常出图，零错误；全量 87 项通过。
+
+## 三、顺带修正的验收脚本问题
+
+首页 URL 拼成 `#/lab/`（空页）→ 改 `#/`；预设切换判据不能只看 `.is-on`（部分实验用顶部 chip）；
+点击「与当前不同」的预设，避免刷新后默认项恰好是被点项。
+
+## 四、测试与构建
 
 | 项 | 结果 |
 | --- | --- |
 | `npm test` | **780 条全过**，0 失败 / 0 跳过 |
-| `npm run build` | 成功，9.3 MB / 147 资源，plotly 独立分包，`.nojekyll` 随产物 |
-| `scripts/verify-all.mjs` | **87 项全过**（30 个入口 + 交互 + 刷新 + 移动端） |
-| `scripts/verify-multivariable.mjs` | **39 项全过** |
-| `scripts/smoke-browsers.mjs` | Chromium 5/5；Firefox / WebKit 不可用 |
+| `npm run build` | 成功；9.3 MB / 147 资源；plotly 独立分包；`.nojekyll` 随产物 |
+| 产物版本标识 | 顶栏 / 侧栏 / 首页均显示 `v1.0.0` |
 
-## 三、GitHub Pages 自动部署
+## 五、版本与部署
 
-新增 `.github/workflows/deploy.yml`：
+- 版本：`1.0.0-rc.1` → **`1.0.0`**（`package.json` + 界面四处）；
+- 部署：GitHub Actions（`main` 推送自动触发），已实际跑通；
+- 提交：`d79dfd5`（修复）→ 本次发布提交（版本与文档）；
+- 标签：`v1.0.0`。
 
-- Node.js 22，`npm ci` 安装，先跑 `npm test`；
-- 按仓库名自动推导 `VITE_BASE`（用户站点 `/`，其它仓库 `/<repo>/`）；
-- 构建后校验 `dist/index.html` 与 `dist/.nojekyll` 存在；
-- `actions/configure-pages` → `upload-pages-artifact` → `deploy-pages`；
-- 触发：推送 `main` + `workflow_dispatch` 手动触发；`concurrency: pages` 防并发。
-- 权限最小化：`contents: read` / `pages: write` / `id-token: write`；
-- `.gitignore` 已排除 `node_modules/`、`dist/`，工作流与产物中无任何密钥。
+## 六、剩余已知限制（不阻塞发布）
 
-**未执行**：仓库不存在，无法推送、无法触发部署。
+- **Firefox / Safari 未测试**（Playwright 二进制不可用），不作为「已支持」宣称；
+- 纯前端 ≠ 支持离线：无 Service Worker，断网刷新会失败；
+- 三维首次需下载约 4.7 MB 绘图库（线上 10–20 s），之后走缓存；
+- 二重积分网格每方向上限 34（总数 ≤ 1200），画面抽样绘制；
+- 泰勒自定义表达式阶数上限 12；中值定理检测不到相切型重根；
+  弧长端点竖直时从 1e-6 起采样（圆弧少算约 0.09%）。
 
-## 四、教师交付材料
-
-新增 `docs/TEACHER-GUIDE.md`：打开方式、9 章 30 实验与课时建议、操作要点、
-5 分钟课堂演示串联（切线 → 导函数联动 → 极值 → 拐点 → 黎曼和 → 基本定理）、
-浏览器要求、已知限制、离线说明、常见问题。
-
-## 五、未完成事项（阻塞 v1.0.0）
-
-1. **创建 GitHub 仓库并授权推送**（当前 `git remote -v` 为空）；
-2. **线上验证**：首页、二维、三维、深层路由刷新、静态资源加载；
-3. （可选）Firefox / Safari 冒烟。
-
-完成后才升级版本号至 `v1.0.0`、打 tag、生成正式发布包。
-
-### 用户需要做的三件事
-
-```bash
-# 1. 在 GitHub 上创建空仓库（不要初始化 README），然后：
-git remote add origin https://github.com/<user>/<repo>.git
-git branch -M main
-git push -u origin main
-
-# 2. 仓库 Settings → Pages → Source 选择 "GitHub Actions"
-
-# 3. 部署完成后做线上验收：
-BASE_URL=https://<user>.github.io/<repo> node scripts/verify-all.mjs
-BASE_URL=https://<user>.github.io/<repo> node scripts/smoke-browsers.mjs
-```
-
-## 六、怎么复现本地验证
+## 七、复现
 
 ```bash
 npm ci
@@ -80,10 +66,7 @@ npx vite preview --port 4173
 BASE_URL=http://127.0.0.1:4173 node scripts/verify-all.mjs
 BASE_URL=http://127.0.0.1:4173 node scripts/verify-multivariable.mjs
 BASE_URL=http://127.0.0.1:4173 node scripts/smoke-browsers.mjs
+
+# 线上
+BASE_URL=https://shay66666.github.io/CalculusLab node scripts/verify-all.mjs
 ```
-
-## 七、结论
-
-**本地验证全部通过，自动部署已就绪，教师材料已齐备。**
-**但线上验证未进行，因此不升级为 v1.0.0、不打 tag、不声称发布成功。**
-详情见 `docs/RELEASE-CHECKLIST.md`（第五节区分本地 / 线上，第六节列出阻塞项）。

@@ -2,6 +2,44 @@
 
 ---
 
+## v1.0.0 · 正式发布
+
+**日期**：2026-12-09　**基线**：`287dc49`（v1.0.0-rc.1）
+**线上**：<https://shay66666.github.io/CalculusLab/>　**仓库**：<https://github.com/Shay66666/CalculusLab>
+
+### 线上验收结果
+
+| 项 | 结果 |
+| --- | --- |
+| 30 入口 `verify-all.mjs` | **87 项全过** |
+| 三维专项 `verify-multivariable.mjs` | **39 项全过** |
+| 跨浏览器冒烟 | Chromium **PASS 5/5**；Firefox / WebKit 二进制不可用（如实记录） |
+| 深层路由刷新 | 14 个代表实验逐个刷新：0 个 4xx/5xx、0 个 JS 异常 |
+| 静态资源 | `index-*.js` / `index-*.css` / plotly chunk 全部 200 |
+
+### 线上发现并修复
+
+**三维实验首屏卡在「正在加载」**：`Async component timed out after 20000ms`。
+原因是线上要下 4.7 MB 的 plotly chunk（实测约 15 s），超过 `defineAsyncComponent`
+的 20 s 超时。修复：全部异步组件 `timeout` 放宽到 60 s；加载提示写明体积；
+验收脚本改为**轮询等待出图**（原来固定 sleep，本地快、线上慢，会误判）。
+提交 `d79dfd5`，推送后 Actions 自动部署，线上复验通过。
+
+### 顺带修正的验收脚本问题
+
+- `verify-all.mjs`：首页 URL 拼成 `#/lab/`（页面无内容）→ 改为 `#/`；
+- 预设切换判据不能只看 `.is-on`（部分实验用顶部 chip 显示当前预设）→ 改为 chip 文本匹配；
+- 点「与当前不同」的预设，避免刷新后默认项恰好是被点项。
+
+### 版本
+
+`package.json` 1.0.0-rc.1 → **1.0.0**；顶栏、侧栏、首页、教师指南同步。
+
+---
+
+
+---
+
 ## v1.0.0-rc.1 收尾 · 发布准备
 
 **日期**：2026-12-09　**基线**：`80737f2`（v1.0.0-rc.1 集中验收）

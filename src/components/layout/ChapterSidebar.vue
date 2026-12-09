@@ -84,7 +84,7 @@ const progressPercent = computed(() => Math.round((stats.ready / stats.total) * 
         <span class="sidebar__bar-fill" :style="{ width: progressPercent + '%' }" />
       </div>
       <p class="sidebar__note">
-        30 个教学实验已全部上线，覆盖 9 个章节。当前版本 v1.0.0-rc.1（发布候选）。
+        30 个教学实验已全部上线，覆盖 9 个章节。当前版本 v1.0.0（正式发布）。
       </p>
     </div>
   </aside>

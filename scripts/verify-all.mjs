@@ -51,9 +51,12 @@ async function visit(slug) {
   const heavy = /surface|partial|double/.test(slug)
   const deadline = Date.now() + (heavy ? 45000 : 15000)
   for (;;) {
+    // 一次 evaluate 同时判断「组件已挂载」与「图已画出」，避免多次往返
     const has = await page.evaluate(() => {
       const s = document.querySelector('.stage__plot') || document.querySelector('.stage')
-      return (s?.querySelectorAll('svg path').length ?? 0) > 0 || document.querySelectorAll('.js-plotly-plot').length > 0
+      const drawn = (s?.querySelectorAll('svg path').length ?? 0) > 0 || document.querySelectorAll('.js-plotly-plot').length > 0
+      const mounted = !!document.querySelector('aside.inspector .preset')
+      return drawn && mounted
     })
     if (has || Date.now() > deadline) break
     await page.waitForTimeout(500)
