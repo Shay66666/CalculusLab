@@ -192,21 +192,19 @@ export function checkSubstitution(spec) {
   if (xs.some((v) => v === null)) reasons.push('φ(t) 在区间上有取不到值的点')
   if (ds.some((v) => v === null)) reasons.push("φ′(t) 在区间上有取不到值的点（换元会压扁区间）")
   /**
-   * 判「φ′ 是否在某些点压扁区间」：
-   *  - **端点**处 φ′ = 0 是允许的（t ∈ [0, 1] 上 x = t² 就是这种情况，
-   *    它仍然是一一对应的换元，只是端点处「密度为 0」）；
-   *  - **内部**某点 φ′ 严格为 0，才会让区间在那一点折叠/压扁。
-   * 判据用相对量级（相对整段的最大 |φ′|），不用固定 1e-12。
+   * φ′ 的零点只作为**提示**，不作为「不可逆」的证明。
+   *
+   * 反例：φ(t) = t³ 在 [−1, 1] 上 φ′(0) = 0，但它**严格单调、处处可逆**
+   * （反函数 t = ∛x）。所以「内部 φ′ = 0 ⇒ 不可逆」是错的结论。
+   *
+   * 真正能下结论的是**单调性**：φ 单调时换元合法，与 φ′ 是否为 0 无关。
+   * 这里把 φ′ 的零点单独报成 `jacobianVanishes`（提示），
+   * 合法性判定只看 monotone / 定义域。
    */
   const dAbs = ds.filter((v) => v !== null).map(Math.abs).sort((a, b) => a - b)
   const dScale = dAbs.length ? dAbs[dAbs.length - 1] : 0
   const dTol = Math.max(dScale * 1e-9, Number.EPSILON)
-  const jacZero = ds.some((v, i) => {
-    if (v === null) return false
-    if (i === 0 || i === ds.length - 1) return false
-    return Math.abs(v) <= dTol
-  })
-  if (jacZero) reasons.push('φ′(t) 在区间上出现 0：该处换元不可逆')
+  const jacVanishes = ds.some((v) => v !== null && Math.abs(v) <= dTol)
   // 单调性：相邻差分同号
   const diffs = []
   for (let i = 1; i < xs.length; i += 1) if (xs[i] !== null && xs[i - 1] !== null) diffs.push(xs[i] - xs[i - 1])
@@ -217,8 +215,14 @@ export function checkSubstitution(spec) {
     ok: reasons.length === 0,
     reasons,
     monotone: !(diffs.some((d) => d > 0) && diffs.some((d) => d < 0)),
-    jacobianZero: jacZero,
-    domainOk: badDomain.length === 0
+    /** 提示而已：φ′ 在区间上出现过 0（不构成失败理由，见上方注释） */
+    jacobianVanishes: jacVanishes,
+    // 兼容旧字段名；语义已改为「出现过 0」，不再等于「不可逆」
+    jacobianZero: jacVanishes,
+    domainOk: badDomain.length === 0,
+    note: jacVanishes
+      ? 'φ′ 在区间上出现过 0。这**不**意味着不可逆：t³ 的导数是 0 却仍严格单调。判定只能靠单调性。'
+      : ''
   }
 }
 
@@ -249,25 +253,54 @@ export function diskVolume(f, a, b, opts = {}) {
  * 因为交换会掩盖模型本身写错的事实。
  */
 export function washerVolume(Rfn, rfn, a, b, opts = {}) {
-  let swapped = false
-  let negCount = 0
+  /**
+   * 内外半径必须**处处**满足 R ≥ r ≥ 0。
+   *
+   * 早期版本只是在被积函数里记一个 swapped 标志，照旧返回 ok:true 与一个可能为负的体积 ——
+   * 那等于「算出了一个错误的数，还宣称它有效」。现在：
+   *  - 任一点半径为负 / 取不到值 / 内外颠倒，整次计算就**失败**（ok:false，volume:null）；
+   *  - 同时把违规的采样点记下来，供界面标注；
+   *  - 绝不擅自交换内外半径 —— 那会掩盖模型本身写错的事实。
+   */
+  const bad = []
+  const tol = Math.max(1e-12, Math.abs(Number(opts.eps ?? 1e-12)))
   const g = (x) => {
     const R = probe(Rfn, x)
     const r = probe(rfn, x)
-    if (R === null || r === null) return null
-    if (R < r) {
-      swapped = true
-      negCount += 1
+    if (R === null || r === null) {
+      bad.push({ x, reason: 'undefined' })
+      return null
+    }
+    if (!(R >= 0) || !(r >= 0)) {
+      bad.push({ x, reason: 'negative', R, r })
+      return null
+    }
+    if (R < r - tol) {
+      bad.push({ x, reason: 'swapped', R, r })
+      return null
     }
     return R * R - r * r
   }
   const res = adaptiveSimpson(g, a, b, opts)
+  const invalid = bad.length > 0 || !res.ok || !Number.isFinite(res.value) || res.value < 0
+  const first = bad[0] ?? null
   return {
     ...res,
-    volume: res.ok ? Math.PI * res.value : null,
-    swapped,
-    negCount,
-    note: swapped ? '区间上有 R(x) < r(x)：这是模型写反了，不是数值问题。' : ''
+    ok: res.ok && !invalid,
+    status: invalid ? 'invalid-constraint' : res.status,
+    volume: res.ok && !invalid ? Math.PI * res.value : null,
+    invalidConstraint: invalid,
+    violations: bad.slice(0, 8),
+    violationCount: bad.length,
+    swapped: first?.reason === 'swapped',
+    negativeRadius: bad.some((b2) => b2.reason === 'negative'),
+    note: invalid
+      ? first?.reason === 'swapped'
+        ? '区间上有 R(x) < r(x)：模型写反了，这不是数值问题。'
+        : first?.reason === 'negative'
+          ? '出现了负半径：半径必须非负。'
+          : '半径在某些点取不到值。'
+      : ''
   }
 }
 

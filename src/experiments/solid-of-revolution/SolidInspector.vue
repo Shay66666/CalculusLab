@@ -79,6 +79,7 @@ const gap = computed(() => {
         <input class="range" type="range" min="2" max="80" step="1" :value="slices" @input="setSlices(Number($event.target.value))" />
         <p class="dim dim--tight">
           切片只改变**示意精度**，不改变体积。片数越多，椭圆柱片越薄，看起来越像实心体。
+          体积一栏是自适应 Simpson 的**数值积分参考值**，不是闭式解。
         </p>
       </section>
 
@@ -96,7 +97,7 @@ const gap = computed(() => {
             <span class="mono">{{ fmt(rMax, 4) }}</span>
           </div>
           <div class="kv-row kv-row--em">
-            <span>精确积分 V</span>
+            <span>数值积分参考值</span>
             <span class="mono">{{ num(volume.volume) }}</span>
           </div>
           <div class="kv-row">
@@ -109,7 +110,7 @@ const gap = computed(() => {
           </div>
         </div>
         <p v-if="gap !== null" class="dim dim--tight">
-          逐片求和与积分相差 {{ (gap * 100).toFixed(2) }}%（同一套半径的两种累加，只作一致性参考）。
+          逐片求和与数值积分相差 {{ (gap * 100).toFixed(2) }}%（同一套半径的两种累加，只作一致性参考）。
         </p>
         <p v-if="volume.swapped" class="warn">
           <Icon name="alert" :size="11" /> 区间上有 R(x) &lt; r(x)：模型写反了。界面不擅自交换内外半径。

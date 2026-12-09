@@ -75,10 +75,22 @@ export function useSubstitution() {
    */
   const definite = computed(() => {
     const p = preset.value
-    const t0 = p.tOfX(p.a)
-    const t1 = p.tOfX(p.b)
-    if (!Number.isFinite(t0) || !Number.isFinite(t1)) return null
-    return substitutionReport({ f: p.f, phi: p.phi, dphi: p.dphi, tOfX: p.tOfX, a: p.a, b: p.b, range: { lo: t0, hi: t1 } })
+    // t 区间取当前滑块值：图上阴影、上下限显示与「定积分对照」必须是同一组数
+    const t0 = tLo.value
+    const t1 = tHi.value
+    if (!Number.isFinite(t0) || !Number.isFinite(t1) || !(t1 > t0)) return null
+    const x0 = p.phi(t0)
+    const x1 = p.phi(t1)
+    if (!Number.isFinite(x0) || !Number.isFinite(x1)) return null
+    return substitutionReport({
+      f: p.f,
+      phi: p.phi,
+      dphi: p.dphi,
+      tOfX: p.tOfX,
+      a: Math.min(x0, x1),
+      b: Math.max(x0, x1),
+      range: { lo: t0, hi: t1 }
+    })
   })
 
   /* ---------------------------------------------------------- 几何 */

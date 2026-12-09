@@ -122,6 +122,26 @@ const experimentModules = {
     loader: () => import('./arc-length/ArcLengthLab.vue'),
     delay: 120,
     timeout: 20000
+  }),
+  'power-series': defineAsyncComponent({
+    loader: () => import('./power-series/PowerSeriesLab.vue'),
+    delay: 120,
+    timeout: 20000
+  }),
+  fourier: defineAsyncComponent({
+    loader: () => import('./fourier/FourierLab.vue'),
+    delay: 120,
+    timeout: 20000
+  }),
+  'direction-field': defineAsyncComponent({
+    loader: () => import('./direction-field/DirectionFieldLab.vue'),
+    delay: 120,
+    timeout: 20000
+  }),
+  'euler-method': defineAsyncComponent({
+    loader: () => import('./euler-method/EulerLab.vue'),
+    delay: 120,
+    timeout: 20000
   })
 }
 

@@ -114,18 +114,26 @@ export function useAntiderivative() {
 
     // 三条参考曲线（C_min / C_current(左右) / C_max），全部用数学值算
     const curves = []
-    const pull = (Cv, cb) => {
-      for (const d of p.domains) {
-        const use = d.lo < 0 ? cb : Cv
+    /**
+     * 取整族里的若干条曲线。
+     *
+     * **只有 split 预设（1/x）才区分左右支的常数。** 其余预设的定义域里
+     * 也可能有负的半边（例如 sin x 的 [−7, 7]），早期版本按 `d.lo < 0` 选 C_b，
+     * 于是普通预设拖 C 时左半边不动、与面板里的 FValue 对不上。
+     */
+    const pull = (Cv, cb, kindOf) => {
+      const useSplit = p.split === true
+      p.domains.forEach((d, idx) => {
+        const use = useSplit && idx === 0 ? cb : Cv
         const { xs, ys } = familySamples(p.F, use, { lo: d.lo, hi: d.hi, count: 241 })
         const dpath = toPolylines(xs, ys, sx, sy, yr.min, yr.max)[0]
-        if (dpath) curves.push({ path: dpath, kind: d.lo < 0 && p.domains.length > 1 ? 'left' : 'main' })
-      }
+        if (dpath) curves.push({ path: dpath, kind: kindOf(d, idx) })
+      })
     }
-    pull(cMin.value, cMin.value)
-    pull(cMax.value, cMax.value)
+    pull(cMin.value, cMin.value, () => 'ghost')
+    pull(cMax.value, cMax.value, () => 'ghost')
     const mainStart = curves.length
-    pull(C.value, Cb.value)
+    pull(C.value, Cb.value, (d, idx) => (p.split === true && idx === 0 ? 'left' : 'main'))
 
     return {
       width: W,

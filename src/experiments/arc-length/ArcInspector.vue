@@ -15,11 +15,20 @@ const showSurface = defineModel('showSurface', { type: Boolean, default: false }
 
 const num = (v, d = 6) => (v === null || v === undefined ? '—' : fmt(v, d))
 
-const boundNote = computed(() =>
-  preset.value.exactLength !== null
-    ? `手推 ${fmt(preset.value.exactLength, 6)}`
-    : '无初等闭式解（只给数值积分）'
+/**
+ * 手推解析值只在**预设的默认区间**上成立（π/2 是 [0,1] 上的弧长）。
+ * 一旦用户把端点拖走，就不能再拿它去和别的区间上的数值结果比较。
+ */
+const onDefaultRange = computed(
+  () => Math.abs(a.value - preset.value.a) < 1e-9 && Math.abs(b.value - preset.value.b) < 1e-9
 )
+
+const boundNote = computed(() => {
+  if (preset.value.exactLength === null) return '无初等闭式解（只给数值积分）'
+  return onDefaultRange.value
+    ? `手推 ${fmt(preset.value.exactLength, 6)}（仅在该预设的默认区间上成立）`
+    : '当前区间不是预设默认区间，手推值不适用'
+})
 </script>
 
 <template>

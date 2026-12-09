@@ -4,7 +4,13 @@
  * 三组都把「漏掉微分因子会怎样」做成可看的对照：
  *   ∫f(φ(t))·φ′(t)dt 与 ∫f(φ(t))dt 的数值不一样，界面并排显示。
  *
- * 每组的 φ 都写成**显式可逆**的形式，tOfX 一并给出 —— 定积分的换限必须从它来。
+ * **统一约定（全文件一致）**：
+ *   x = φ(t)  ——  t 是新变量（下图的横轴），x 是原变量（上图的横轴）；
+ *   dx = φ′(t) dt；
+ *   tOfX = φ⁻¹，用来把 x 的上下限换成 t 的上下限。
+ *
+ * 早期版本在 ln 那一组把方向写反了（写成 t = ln x 却仍叫 φ），
+ * 于是上图横轴与下图横轴混用正反向换元。现在三组都严格按 x = φ(t) 写。
  */
 
 export const presets = [
@@ -20,9 +26,10 @@ export const presets = [
     dphi: (t) => 2 * t,
     tOfX: (x) => (x < 0 ? NaN : Math.sqrt(x)),
     // t 的区间（x ∈ [0, π/2] 时 t ∈ [0, π/2]）
-    range: { lo: 0, hi: Math.PI / 2 },
+    // t 本身是「u = x²」：t ∈ [0, 1] 对应 x ∈ [0, 1]
+    range: { lo: 0, hi: 1 },
     a: 0,
-    b: Math.PI / 2,
+    b: 1,
     gTex: String.raw`g(t)=2t\cos(t^{2})\cdot 2t=4t^{2}\cos(t^{2})`,
     note: 'u = x²，du = 2x dx —— 被积函数里正好有 dx 前的这个 2x，所以换元是「把 du 补齐」。',
     goal: '原积分里已有 2x dx 这个因子，令 u = x² 后正好变成 du。漏掉它，结果会差一个因子。'
@@ -37,9 +44,9 @@ export const presets = [
     dphiTex: '2t',
     dphi: (t) => 2 * t,
     tOfX: (x) => (x < 0 ? NaN : Math.sqrt(x)),
-    range: { lo: 0, hi: 1.2 },
+    range: { lo: 0, hi: 1 },
     a: 0,
-    b: 1.2,
+    b: 1,
     /** 这组要额外补一个 1/2：∫x e^{x²}dx = ½∫e^u du */
     extraTex: String.raw`\tfrac{1}{2}`,
     // x = φ(t) = t^2 => dx = 2t dt；f(φ(t)) = t^2·e^(t^2)
@@ -53,11 +60,13 @@ export const presets = [
     name: '∫ ln(x)/x dx',
     tex: String.raw`\int \frac{\ln x}{x}\,dx`,
     f: (x) => (x <= 0 ? NaN : Math.log(x) / x),
-    phiTex: '\\ln x',
-    phi: Math.log,
-    dphiTex: '1/t',
-    dphi: (t) => 1 / t,
-    tOfX: Math.exp,
+    // x = φ(t) = e^t：t 是「u = ln x」那个新变量
+    phiTex: 'e^{t}',
+    phi: (t) => Math.exp(t),
+    dphiTex: 'e^{t}',
+    dphi: (t) => Math.exp(t),
+    // 反函数 t = ln x
+    tOfX: (x) => (x <= 0 ? NaN : Math.log(x)),
     range: { lo: Math.log(0.4), hi: Math.log(4) },
     a: 0.4,
     b: 4,

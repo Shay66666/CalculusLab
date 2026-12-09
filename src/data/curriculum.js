@@ -234,18 +234,18 @@ export const chapters = [
       {
         slug: 'power-series',
         title: '幂级数与收敛半径',
-        status: 'planned',
-        phase: '第五阶段',
-        summary: '部分和曲线在收敛区间内逐步贴合目标函数。',
-        focus: ['收敛半径', '部分和']
+        status: 'ready',
+        phase: 'v0.6.0',
+        summary: '部分和逐步贴合目标函数；收敛半径只给开区间，两个端点单独判定。',
+        focus: ['收敛半径', '收敛区间与端点', '部分和']
       },
       {
         slug: 'fourier',
         title: '傅里叶级数逼近方波',
-        status: 'planned',
-        phase: '第五阶段',
-        summary: '叠加谐波，观察吉布斯现象与逼近效果。',
-        focus: ['傅里叶级数', '吉布斯现象']
+        status: 'ready',
+        phase: 'v0.6.0',
+        summary: '叠加奇次谐波：间断点收敛到左右极限的平均值，吉布斯超调不随项数消失。',
+        focus: ['傅里叶级数', '间断点平均值', '吉布斯现象']
       }
     ]
   },
@@ -258,18 +258,18 @@ export const chapters = [
       {
         slug: 'direction-field',
         title: '一阶微分方程的向量场',
-        status: 'planned',
-        phase: '第五阶段',
-        summary: '在平面上铺开斜率场，拖动初值观察解曲线走向。',
-        focus: ['斜率场', '初值问题']
+        status: 'ready',
+        phase: 'v0.6.0',
+        summary: '斜率场铺开，拖动初值看解曲线；平衡解单独标出，解不越过奇点。',
+        focus: ['斜率场', '平衡解', '初值问题']
       },
       {
         slug: 'euler-method',
         title: '欧拉法与数值解精度',
-        status: 'planned',
-        phase: '第五阶段',
-        summary: '调整步长，对比数值解与解析解的误差。',
-        focus: ['数值解法', '截断误差']
+        status: 'ready',
+        phase: 'v0.6.0',
+        summary: '步长决定精度也决定稳定性；误差随 h 线性下降，y′=−λy 会数值振荡发散。',
+        focus: ['数值解法', '截断误差', '稳定域']
       }
     ]
   },

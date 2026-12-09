@@ -42,8 +42,8 @@ const num = (v) => (v === null || v === undefined ? '—' : Number.isFinite(v) ?
           <div class="step">
             <span class="step__n">①</span>
             <div>
-              <p class="step__t">变量替换</p>
-              <MathTex :tex="`u=${preset.phiTex},\\quad x=\\varphi(t)`" />
+              <p class="step__t">变量替换（x 用 t 表示）</p>
+              <MathTex :tex="`x=\\varphi(t)=${preset.phiTex}`" />
             </div>
           </div>
           <div class="step">
@@ -120,9 +120,9 @@ const num = (v) => (v === null || v === undefined ? '—' : Number.isFinite(v) ?
             <Icon :name="legal.monotone ? 'check' : 'alert'" :size="11" />
             φ 在 t 区间上单调（x ↔ t 一一对应）
           </li>
-          <li :class="legal.jacobianZero ? 'is-bad' : 'is-ok'">
-            <Icon :name="legal.jacobianZero ? 'alert' : 'check'" :size="11" />
-            φ′(t) ≠ 0（否则 dx = φ′dt 把区间压成一点）
+          <li :class="legal.jacobianVanishes ? 'is-warn' : 'is-ok'">
+            <Icon :name="legal.jacobianVanishes ? 'info' : 'check'" :size="11" />
+            φ′(t) 是否在区间上为 0（仅提示，不构成失败）
           </li>
           <li :class="legal.domainOk ? 'is-ok' : 'is-bad'">
             <Icon :name="legal.domainOk ? 'check' : 'alert'" :size="11" />
@@ -130,7 +130,8 @@ const num = (v) => (v === null || v === undefined ? '—' : Number.isFinite(v) ?
           </li>
         </ul>
         <p v-if="!legal.ok" class="warn">{{ legal.reasons.join('；') }}</p>
-        <p v-else class="note is-ok">这三条都满足：换元在这个区间上是等价变换。</p>
+        <p v-else class="note is-ok">单调性与定义域都满足：换元在这个区间上是等价变换。</p>
+        <p v-if="legal.note" class="warn">{{ legal.note }}</p>
       </section>
 
       <section class="sec">
@@ -297,6 +298,10 @@ const num = (v) => (v === null || v === undefined ? '—' : Number.isFinite(v) ?
 .cond li.is-bad {
   background: var(--danger-soft);
   color: var(--danger);
+}
+.cond li.is-warn {
+  background: var(--warn-soft);
+  color: var(--warn);
 }
 .dim {
   margin: 6px 0 0;
