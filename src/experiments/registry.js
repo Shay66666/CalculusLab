@@ -62,6 +62,16 @@ const experimentModules = {
     loader: () => import('./one-sided-limit/FunctionLimitLab.vue'),
     delay: 120,
     timeout: 20000
+  }),
+  infinitesimal: defineAsyncComponent({
+    loader: () => import('./infinitesimal/InfinitesimalLab.vue'),
+    delay: 120,
+    timeout: 20000
+  }),
+  continuity: defineAsyncComponent({
+    loader: () => import('./continuity/ContinuityLab.vue'),
+    delay: 120,
+    timeout: 20000
   })
 }
 

@@ -90,16 +90,36 @@ test('数列-04 几何数列用对数求 N', () => {
   assert.ok(Math.abs(Math.pow(0.8, 31)) < eps, 'n=31 时 0.8³¹ < 1e-3')
 })
 
-test('数列-05 交错收敛数列 (−1)ⁿ/n：N 与不交错时相同', () => {
+test('数列-05 交错收敛数列 (−1)ⁿ/n：可以严格给出 N，且与 1/n 相同', () => {
   const s = sequenceById('alt-inv')
-  // 误差 |aₙ| = 1/n，与 1/n 一样
-  assert.equal(s.candidateN(0.1), 10, 'ε=0.1 ⇒ N=10')
-  // 但误差非单调（aₙ 本身左右跳），所以不给严格最小 N
-  const r = s.strictN(0.1)
-  assert.equal(r.ok, false, '误差不单调 ⇒ 不声称严格最小 N')
-  assert.ok(/单调/.test(r.note))
-  // 交错数列本身确实变号
+  const base = sequenceById('inv-n')
+
+  // 【v0.5.1 修正】原来这条测试断言「交错 ⇒ 不能给严格 N」，那是错的。
+  // 严格 N 需要的前提是**绝对误差单调**，不是「数列本身单调」：
+  //   |aₙ − 0| = |(−1)ⁿ/n| = 1/n，随 n 单调递减。
+  // 所以 (−1)ⁿ/n 与 1/n 的最小 N 完全一样。
+  assert.equal(s.monotoneError, true, '绝对误差单调，应允许严格 N')
+  for (const eps of [0.5, 0.1, 0.01, 0.001]) {
+    const r = s.strictN(eps)
+    assert.equal(r.ok, true, `ε=${eps} 应给出严格 N`)
+    assert.equal(r.N, base.strictN(eps).N, `ε=${eps} 时与 1/n 的最小 N 相同`)
+    assert.equal(r.N, s.candidateN(eps), `ε=${eps} 时解析与扫描一致`)
+  }
+
+  // 交错数列本身确实变号（但误差不变号）
   assert.ok(s.seq(1) < 0 && s.seq(2) > 0, '(−1)ⁿ/n 应交错')
+  assert.ok(Math.abs(s.seq(1)) > Math.abs(s.seq(2)), '绝对误差递减')
+})
+
+test('数列-05b 交错几何 (−q)ⁿ：N 与 qⁿ 相同', () => {
+  const s = sequenceById('alt-geom')
+  const base = sequenceById('geom')
+  assert.equal(s.monotoneError, true)
+  for (const eps of [0.1, 0.01, 0.001]) {
+    const r = s.strictN(eps)
+    assert.equal(r.ok, true, `ε=${eps} 应给出严格 N`)
+    assert.equal(r.N, base.strictN(eps).N, `ε=${eps} 时与 qⁿ 相同`)
+  }
 })
 
 test('数列-06 有界发散数列 (−1)ⁿ：没有极限，也不给 N', () => {

@@ -42,17 +42,17 @@ export const chapters = [
       {
         slug: 'infinitesimal',
         title: '无穷小的阶与等价替换',
-        status: 'planned',
-        phase: '第二阶段',
-        summary: '把两个无穷小作比值，直观看到谁更快趋于零。',
+        status: 'ready',
+        phase: 'v0.5.1',
+        summary: '比值 f/g 趋于 0、非零常数还是 ∞：高阶、同阶、等价与无法比较。',
         focus: ['高阶无穷小', '等价无穷小']
       },
       {
         slug: 'continuity',
         title: '连续性与间断点分类',
-        status: 'planned',
-        phase: '第二阶段',
-        summary: '拖动间断点，实时判定可去、跳跃、无穷、振荡四类。',
+        status: 'ready',
+        phase: 'v0.5.1',
+        summary: '逐条检查连续三条件，分类四类间断，并演示介值定理与最值定理。',
         focus: ['连续定义', '间断点四分类']
       }
     ]

@@ -49,11 +49,24 @@ const isNum = (v) => typeof v === 'number' && Number.isFinite(v)
  */
 const nFromThreshold = (theta) => {
   if (!Number.isFinite(theta)) return null
-  const t = theta + 1e-12 * Math.max(1, Math.abs(theta)) // 吸收公式推导里的舍入误差
-  const fl = Math.floor(t)
-  // 若 θ 落在整数上（容差内），严格不等号要求再进一位
-  const isInt = Math.abs(t - fl) < 1e-9 * Math.max(1, Math.abs(fl))
-  return Math.max(1, isInt ? fl : fl)
+  // 目标：最小的正整数 N，使得「所有 n > N」都满足 n > θ（严格大于）。
+  //
+  // 等价变形：n > N 且 N ≥ 1 ⇒ 最小的候选 n 是 N + 1，要求 N + 1 > θ，即 N > θ − 1。
+  // 所以 N = floor(θ − 1) + 1 = floor(θ)，**当 θ 不是整数**时成立；
+  // 当 θ 恰好是整数时，N = θ 会让 n = θ + 1 > θ，仍然正确 —— 但 N = θ − 1 就错了
+  // （n = θ 时 n > θ 为假）。所以统一取 floor(θ)，整数情形自然正确。
+  //
+  // 唯一的麻烦是浮点：θ = 10 可能算成 9.999999999999998，此时 floor 得 9，
+  // 而正确答案是 10。反过来 θ 本来略小于 10 时，加容差会把它抬到 10，给出偏大的 N
+  // （保守，不安全地「偏小」才是危险方向）。
+  //
+  // 因此：**向上取整到最近的整数**（并吸收容差），再减去「θ 是整数时多算的那一位」。
+  // 具体做法：t = θ − 1 + tol，N = ceil(t) + 1 会在 t 为整数时多加 1，所以改用
+  // N = floor(θ − 1 + tol) + 1，tol 只用于把 9.999999999999998 抬到 10。
+  const tol = 1e-9 * Math.max(1, Math.abs(theta))
+  const t = theta - 1 + tol
+  const N = Math.floor(t) + 1
+  return Math.max(1, N)
 }
 
 /* ================================================================== */
@@ -528,7 +541,9 @@ export const sequencePresets = [
     seq: (n) => (n % 2 === 0 ? 1 : -1) / n,
     limit: 0,
     kind: 'finite',
-    monotoneError: false,
+    // 数列本身不单调，但**绝对误差** |aₙ − 0| = 1/n 单调递减。
+    // 严格 N 需要的前提是「误差单调」，不是「数列单调」—— 所以这里可以给严格 N。
+    monotoneError: true,
     rateTex: String.raw`|a_n|=\frac{1}{n}<\varepsilon \iff n>\frac{1}{\varepsilon}`,
     goal: '交错收敛：误差 |aₙ| 是 1/n，但 aₙ 本身左右跳。注意这里的 N 仍与 1/n 相同。'
   }),
@@ -549,7 +564,8 @@ export const sequencePresets = [
     seq: (n) => Math.pow(-0.8, n),
     limit: 0,
     kind: 'finite',
-    monotoneError: false,
+    // 同理：|(−q)ⁿ| = qⁿ 单调递减，绝对误差单调 ⇒ 可以严格给 N。
+    monotoneError: true,
     rateTex: String.raw`|(-q)^{n}|=q^{n}<\varepsilon`,
     goal: '交错几何：|aₙ| = 0.8ⁿ 单调递减，所以 N 与不交错时完全一样。'
   }),
