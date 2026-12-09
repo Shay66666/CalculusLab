@@ -134,6 +134,18 @@
 | WebGL | 可用（三维图正常渲染） |
 | 构建产物 | 入口 chunk 随修复更新（`index-C35I3fGN.js`） |
 
+#### 正式版（v1.0.0）线上复验
+
+提交 `842e29b` / 标签 `v1.0.0`，Actions 部署完成后线上入口 chunk 更新为 `index-5AxobPPM.js`，
+顶栏显示 `v1.0.0`。复验结果：
+
+| 项 | 结果 |
+| --- | --- |
+| `verify-all.mjs` | **87 / 87** |
+| `verify-multivariable.mjs` | **39 / 39** |
+| `smoke-browsers.mjs` | Chromium **PASS 5/5**；Firefox / WebKit 不可用 |
+| 线上版本标识 | 顶栏 `v1.0.0` |
+
 #### 线上发现并修复的问题
 
 **现象**：首次进入三维实验偶发 `Error: Async component timed out after 20000ms`，
