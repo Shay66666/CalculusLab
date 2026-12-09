@@ -501,3 +501,76 @@ test('累积-40 每个预设都给出解析原函数（运动学除外）', () =
     }
   }
 })
+
+/* ================================================================== */
+/* 九、v0.4.4 修复回归                                                 */
+/* ================================================================== */
+
+test('累积-41 sample() 的失败传播：失败之后不得沿用旧值继续累加', () => {
+  // q 在 [0.4, 0.6] 上无定义，其余为 1
+  const q = (x) => (x >= 0.4 && x <= 0.6 ? NaN : 1)
+  const m = createAccumulationModel({ q, u0: 0, A0: 0 })
+  const s = m.sample(0, 1, 11)
+  // v0.4.3 的 bug：x = 1 处错误地给出 0.6
+  const last = s.nets[s.nets.length - 1]
+  assert.equal(last, null, '跨越不可用区间的点必须不可用，不能给出 0.6')
+  assert.equal(s.failed, true)
+  // 失败之前的点仍然可用
+  const okBefore = s.us.findIndex((u) => u > 0.39)
+  if (okBefore > 0) assert.ok(Number.isFinite(s.nets[okBefore - 1]), '失败之前的点仍可用')
+})
+
+test('累积-42 反向积分：按路径方向定义正向 / 反向累积', () => {
+  // q = -2，从 5 走到 2
+  const r = accumulate({ q: () => -2, u0: 5, u1: 2, A0: 0 })
+  near(r.net, 6, 1e-12, '净变化量')
+  near(r.positive, 6, 1e-12, '沿路径方向 q < 0 ⇒ 全部算作正向累积')
+  near(r.negative, 0, 1e-12, '没有沿路径反向的部分')
+  near(r.negativeAbs, 0, 1e-12)
+  near(r.gross, 6, 1e-12)
+  assert.equal(r.direction, 'backward')
+  assert.equal(r.identityHolds, true)
+})
+
+test('累积-43 反向区间：累计总量必须非负', () => {
+  const m = createAccumulationModel({ q: () => 2, u0: 1, A0: 0 })
+  const s = m.sample(0, 1, 3)
+  // v0.4.3 的 bug：[-2, -1, 0]
+  assert.ok(s.grosses.every((g) => g === null || g >= 0), `累计总量出现负值：${s.grosses}`)
+  near(s.grosses[0], 2, 1e-9, 't=0 处累计总量应为 2（走了 1 个单位）')
+  near(s.netDeltas[0], -2, 1e-9, '净变化量为 −2')
+})
+
+test('累积-44 正向与反向推进的结果满足 net = pos − negAbs', () => {
+  const cases = [
+    { q: (t) => Math.sin(t), u0: 0, u1: 6 },
+    { q: (t) => Math.sin(t), u0: 6, u1: 0 },
+    { q: () => 2, u0: 1, u1: 5 },
+    { q: () => 2, u0: 5, u1: 1 },
+    { q: (t) => t - 2, u0: 0, u1: 4 },
+    { q: (t) => t - 2, u0: 4, u1: 0 }
+  ]
+  for (const c of cases) {
+    const r = accumulate({ ...c, A0: 3 })
+    assert.equal(r.identityHolds, true, `q(u0=${c.u0}, u1=${c.u1}) 恒等式`)
+    assert.ok(r.gross >= 0, '累计总量非负')
+    near(r.gross, r.positive + r.negativeAbs, 1e-9)
+  }
+})
+
+test('累积-45 integrate1D 不被高频混叠欺骗', () => {
+  // 端点与中点同相位：1 + cos(3200πx) 在 [0,1] 上积分为 1
+  const r = integrate1D((x) => 1 + Math.cos(3200 * Math.PI * x), 0, 1)
+  assert.equal(r.ok, true)
+  near(r.value, 1, 1e-6, '混叠必须被交叉验证挡住')
+  assert.ok(r.evals > 5, '不能只用 5 次求值就宣称收敛')
+})
+
+test('累积-46 恒零变化率不需要 1201 个子区间', () => {
+  const r = integrate1D(() => 0, 0, 1)
+  assert.equal(r.value, 0)
+  assert.ok(r.evals <= 20, `恒零函数的求值次数应很少，实际 ${r.evals}`)
+  const c = integrate1D(() => 3, 0, 2)
+  near(c.value, 6, 1e-12)
+  assert.ok(c.evals <= 20)
+})

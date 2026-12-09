@@ -641,9 +641,26 @@ export function createShadow(spec = {}) {
       return numericRate((u) => stateAt(u).tip, t, opts)
     },
     limits: {
-      domain: [0, Infinity],
+      // 声明的时间域必须是**实际可用**的区间，而不是一个宽松的 [0, ∞)。
+      // v0.4.4 修正：声明 [0,∞) 但 stateAt 允许部分负时间，两者不一致。
+      // 实际可用域由 x(t) = x₀ + v·t ≥ 0 决定：
+      //   v > 0 ⇒ t ≥ −x₀/v（允许负时间，但行人仍在灯柱同侧）；
+      //   v < 0 ⇒ t ≤ x₀/|v|（走到灯柱为止）；
+      //   v = 0 ⇒ 全域。
+      domain: (() => {
+        if (v > 0) return [-x0 / v, Infinity]
+        if (v < 0) return [-Infinity, x0 / Math.abs(v)]
+        return [-Infinity, Infinity]
+      })(),
+      tMin: v > 0 ? -x0 / v : -Infinity,
+      tMax: v < 0 ? x0 / Math.abs(v) : Infinity,
       xMin: 0,
-      note: 'x ≥ 0：行人必须与影子在同一侧。h < H 保证影子存在。'
+      note: 'x ≥ 0：行人必须与影子在同一侧。声明的时间域与 stateAt 的判据一致。'
+    },
+    /** 该时刻是否在声明的时间域内（与 stateAt 用同一判据） */
+    inDomain(t) {
+      const x = x0 + v * t
+      return Number.isFinite(x) && x >= 0
     }
   }
 }

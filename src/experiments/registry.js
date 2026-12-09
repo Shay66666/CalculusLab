@@ -47,6 +47,11 @@ const experimentModules = {
     loader: () => import('./accumulated-quantity/AccumulatedLab.vue'),
     delay: 120,
     timeout: 20000
+  }),
+  projectile: defineAsyncComponent({
+    loader: () => import('./projectile/ProjectileLab.vue'),
+    delay: 120,
+    timeout: 20000
   })
 }
 

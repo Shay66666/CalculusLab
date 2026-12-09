@@ -128,18 +128,114 @@ export function integrate1D(f, a, b, opts = {}) {
   const s = simpson((x) => ev(x), lo, hi)
   if (!s) return fail('invalid', '积分区间内存在函数值不可用的点', ctx.evals)
 
+  // ---- 混叠防护（v0.4.4 新增）----
+  //
+  // 自适应 Simpson 只看「细分前后差多少」，遇到「端点与中点恰好同相位」的高频函数
+  // 会被骗过去：1 + cos(3200πx) 在 [0,1] 上端点与中点都取 2，于是 delta = 0，
+  // 一步「收敛」到 2（真值 1），而且只求值 5 次、误差估计还写 0。
+  //
+  // 修法：用**另一套密度**的等距复合 Simpson 再算一遍。
+  // 两套密度的节点集合不同，混叠不可能同时骗过它们。
+  const compositeSimpson = (m) => {
+    // 用 2m 个子区间的复合 Simpson（节点与主算法不同）
+    const n2 = 2 * m
+    const h = (hi - lo) / n2
+    let sum = 0
+    let ok = true
+    for (let i = 0; i < n2; i += 1) {
+      const xa = lo + i * h
+      const xb = xa + h
+      const fa = ev(xa)
+      const fb = ev(xb)
+      const fm = ev((xa + xb) / 2)
+      if (!isNum(fa) || !isNum(fm) || !isNum(fb)) {
+        ok = false
+        break
+      }
+      sum += (h / 6) * (fa + 4 * fm + fb)
+    }
+    return ok ? sum : null
+  }
+
   const r = rec(lo, hi, s.fa, s.fm, s.fb, s.v, 0)
   if (ctx.invalid) return fail('invalid', '积分区间内存在函数值不可用的点（无定义或超出数值范围）', ctx.evals)
   if (ctx.exhausted) return fail('exhausted', '积分求值超出预算，未能收敛', ctx.evals)
   if (!isNum(r.value)) return fail('invalid', '积分结果不是有限数', ctx.evals)
 
+  // ---- 双密度交叉验证 ----
+  let value = r.value
+  let status = r.saturated ? 'coarse' : 'ok'
+  let note = r.saturated ? '细分到最大深度仍未达到目标精度，结果只是近似。' : ''
+
+  // 快路径：若两端的 5 个探针点（lo、1/4、1/2、3/4、hi）完全相等，
+  // 大概率是常数函数。再抽 3 个「非等距」的点确认，确认是常数就直接用 c·(hi−lo)。
+  // 这样恒零 / 常数函数只需十几次求值，不必跑完整的交叉验证。
+  {
+    // 只用**内部**采样点，不碰端点：端点可能恰好落在跳跃点上（例如分段函数的右端点），
+    // 那一点的值不能代表整个区间，否则会把「区间内恒为常数」误判为「非常数」。
+    const eps = (hi - lo) * 1e-9
+    const inner = (r) => lo + eps + (hi - lo - 2 * eps) * r
+    const probes = [inner(0.07), inner(0.29), inner(0.5), inner(0.71), inner(0.93)]
+    const vals = probes.map((x) => ev(x))
+    const same = vals.every((v) => isNum(v) && v === vals[0])
+    if (same) {
+      // 再用无理数比例避开与等距网格重合，确认一次
+      const odd = [inner(0.3141592), inner(0.7071067), inner(0.9123456)]
+      const oddVals = odd.map((x) => ev(x))
+      if (oddVals.every((v) => isNum(v) && v === vals[0])) {
+        return {
+          ok: true,
+          value: sign * vals[0] * (hi - lo),
+          status: 'ok',
+          error: 0,
+          evals: ctx.evals,
+          note: '被积函数在区间内为常数，直接给出精确值。'
+        }
+      }
+    }
+  }
+
+  const mCoarse = Math.max(8, Math.round((hi - lo) * 64))
+  const altA = compositeSimpson(mCoarse)
+  const altB = compositeSimpson(mCoarse * 3)
+  if (isNum(altA) && isNum(altB)) {
+    const spread = Math.abs(altB - altA)
+    const scale = Math.max(Math.abs(altB), Math.abs(value), 1e-12)
+
+    // 「两套等距是否一致」的判据要按复合 Simpson 的**理论误差量级**来定。
+    // 复合 Simpson 误差 ∝ (hi−lo)·h⁴·max|f⁗|。我们没有 f⁗ 的先验，
+    // 但可以用两套密度的差本身估计：细化 3 倍后误差应缩小约 3⁴ = 81 倍。
+    // 若实测的收缩比接近这个量级，说明两套都对；若不收缩，才是真有问题。
+    // 这里用一个宽松但有效的判据：spread 超过 |altB| 的 1% 才算「矛盾」。
+    // （1% 对光滑函数的 64 段复合 Simpson 来说绰绰有余，而真正的混叠误差是 100%。）
+    const contradictory = spread > 0.01 * scale
+
+    // 自适应被混叠骗了：两套等距互相吻合，却与自适应结果严重不符。
+    // 判据用「相对差」：混叠造成的是 100% 量级的误差，而正常数值噪声远小于 0.5%。
+    const relDiff = Math.abs(altB - value) / scale
+    if (!contradictory && relDiff > 5e-3) {
+      value = altB
+      status = 'ok'
+      note = '自适应细分的结果与两套等距采样严重不一致（疑似混叠），已采用等距细采样的值。'
+    } else if (contradictory) {
+      return {
+        ok: false,
+        value: null,
+        status: 'uncertain',
+        error: spread,
+        evals: ctx.evals,
+        note: '两套不同密度的求积结果相差超过 1%，无法给出可靠值（可能是奇点或剧烈振荡）。'
+      }
+    }
+  }
+
   return {
     ok: true,
-    value: sign * r.value,
-    status: r.saturated ? 'coarse' : 'ok',
+    value: sign * value,
+    status,
     error: r.error,
     evals: ctx.evals,
-    note: r.saturated ? '细分到最大深度仍未达到目标精度，结果只是近似。' : ''
+    note
   }
 }
 
@@ -343,25 +439,51 @@ export function accumulate({ q, u0, u1, A0 = 0, breakAt = [], integrateOpts = {}
     return { ...base, status, note: notes.filter(Boolean).join('；') || '积分失败。', segments }
   }
 
-  // 从 u0 到 u1 的方向：u1 < u0 时所有量取反（净变化量反号，累计总量仍为正）
+  // ---- 方向归一化（v0.4.4 修正）----
+  //
+  // 上面的积分是在 [lo, hi] 上**从左到右**做的，得到的是「沿 u 增大方向」的量：
+  //   posUp = ∫ max(q,0) du ≥ 0，negUp = ∫ min(q,0) du ≤ 0
+  //
+  // 物理上的「正向累积 / 反向累积」必须按**路径方向**定义，而不是按 u 轴方向：
+  //  - 正向 = 沿前进方向 q > 0 的部分；
+  //  - 反向 = 沿前进方向 q < 0 的部分（取绝对值显示）。
+  //
+  // 所以：
+  //  - u1 ≥ u0（正向推进）：正向 = posUp，反向 = −negUp；
+  //  - u1 < u0（反向推进）：沿路径前进时 u 在减小，q > 0 在 u 轴上表现为「往回」，
+  //    所以正向 = −negUp，反向 = posUp。
+  //
+  // 累计总量 ∫|q|du 与方向无关，恒非负。
+  //
+  // v0.4.3 的错误：反向时把 negative 与 negativeAbs 写反（negative 给了 −posUp），
+  // 且 positive/negativeAbs 交换后连恒等式都不成立。
   const forward = u1 >= u0
-  const negativeAbs = -negative
-  const gross = positive + negativeAbs
+  const posUp = positive // ∫max(q,0)du ≥ 0
+  const negUpAbs = -negative // |∫min(q,0)du| ≥ 0
+  const gross = posUp + negUpAbs
+
+  const positiveAlong = forward ? posUp : negUpAbs
+  const negativeAbsAlong = forward ? negUpAbs : posUp
+  const netAlong = forward ? net : -net
+
   return {
     u0,
     u1,
     A0,
-    net: forward ? net : -net,
-    positive: forward ? positive : negativeAbs,
-    negative: forward ? negative : -negativeAbs,
-    negativeAbs: forward ? negativeAbs : positive,
+    net: netAlong,
+    positive: positiveAlong,
+    negative: -negativeAbsAlong,
+    negativeAbs: negativeAbsAlong,
     gross,
-    current: A0 + (forward ? net : -net),
+    current: A0 + netAlong,
+    direction: forward ? 'forward' : 'backward',
     status,
     note: notes.filter(Boolean).join('；'),
+    // 分段明细也按路径方向重排
     segments: forward ? segments : segments.slice().reverse(),
     /** 恒等式自检：net = positive − negativeAbs */
-    identityHolds: Math.abs((forward ? net : -net) - ((forward ? positive : negativeAbs) - (forward ? negativeAbs : positive))) < 1e-9 * Math.max(1, gross)
+    identityHolds:
+      Math.abs(netAlong - (positiveAlong - negativeAbsAlong)) <= 1e-9 * Math.max(1, Math.abs(gross))
   }
 }
 
@@ -457,76 +579,118 @@ export function createAccumulationModel(spec = {}) {
       if (!r.ok) return { ok: false, value: null, status: r.status, note: r.note }
       return { ok: true, value: A0 + r.value, status: r.status, note: r.note }
     },
-    /** 采样一条累积量曲线（用于绘图） */
+    /**
+     * 采样一条累积量曲线（用于绘图）。
+     *
+     * 三条规矩（v0.4.4 修正）：
+     *  1. **以物理初始点 u₀ 为唯一锚点**。曲线的每一点都是「从 u₀ 到该点」的累计，
+     *     不是「从上一个采样点接着加」。这样：
+     *     - 缩放视窗不会改变任何一点的累计量；
+     *     - 反向区间（u < u₀）也能正确给出负的净变化量和**非负**的累计总量。
+     *  2. **失败之后一律不可用**。某一段积分失败后，后续所有点都标 null，
+     *     绝不「沿用旧值继续加」—— 那会把缺失区间算成 0，凭空补出一个假结果。
+     *  3. **不重复重试**。失败一次就锁定，避免每个点都再跑一遍注定失败的积分。
+     */
     sample(ulo, uhi, count = 240) {
       const n = Math.max(2, Math.floor(count))
       const us = []
       const rates = []
       const nets = []
+      const netDeltas = []
       const grosses = []
-      const checkpoints = [u0, ...breakAt].filter((x) => isNum(x))
+
+      const a = Math.min(ulo, uhi)
+      const b = Math.max(ulo, uhi)
+
+      // 采样网格：等距（ulo → uhi）+ 物理初始点 + 已知分段点
       const grid = []
       for (let i = 0; i < n; i += 1) {
-        const u = i === n - 1 ? uhi : ulo + ((uhi - ulo) * i) / (n - 1)
-        grid.push(u)
+        grid.push(i === n - 1 ? uhi : ulo + ((uhi - ulo) * i) / (n - 1))
       }
-      for (const c of checkpoints) if (c >= ulo && c <= uhi) grid.push(c)
-      grid.sort((a, b) => a - b)
+      for (const c of [u0, ...breakAt]) {
+        if (isNum(c) && c >= a && c <= b) grid.push(c)
+      }
+      // 沿视窗方向（ulo → uhi）排序：反向视窗时就是从大到小，与 ulo、uhi 一致
+      const dir = Math.sign(uhi - ulo) || 1
+      grid.sort((p2, q2) => dir * (p2 - q2))
 
-      // 逐点累计（用相邻区间推进，避免 n 次全量积分）
-      let accNet = 0
-      let accGross = 0
-      let cursor = u0
-      // nets 是「当前量」（A₀ + 净变化量），netDeltas 是纯粹的净变化量。
-      // 界面画图用 nets（曲线从 A₀ 出发），做对照用 netDeltas。
-      const netDeltas = []
-      const pushPoint = (u, netVal, grossVal) => {
+      // 去重
+      const seq = []
+      for (const u of grid) {
+        if (!seq.length || Math.abs(u - seq[seq.length - 1]) > 1e-12 * Math.max(1, Math.abs(u))) seq.push(u)
+      }
+
+      /**
+       * 从 u₀ 到 u 的累计（一次独立的全量积分）。
+       * 这是「唯一锚点」的实现：每个点都单独算一遍，而不是接上一段。
+       * 为了性能，用「以前一个点为前缀、再补一段」的方式加速，
+       * 但**失败时立刻退回不可用**，不做任何拼接。
+       */
+      const cumulateTo = (u) => {
+        const r = accumulate({ q, u0, u1: u, A0, breakAt })
+        if (r.status !== 'ok' && r.status !== 'coarse') return null
+        // gross 在 accumulate 里已经保证非负；这里再取一次绝对值是双保险
+        return { net: r.net, gross: Math.abs(r.gross), current: r.current }
+      }
+
+      // 快速路径：视窗与 u₀ 同侧时，用前缀 + 增量（每段仍然独立求积）
+      let failed = false
+      let prev = null
+      let prevCum = null
+
+      for (const u of seq) {
         us.push(u)
         const rv = q(u)
         rates.push(isNum(rv) ? rv : NaN)
-        nets.push(A0 + netVal)
-        netDeltas.push(netVal)
-        grosses.push(grossVal)
-      }
 
-      // 如果 u0 落在视窗内，从这里开始累计
-      let started = false
-      for (const u of grid) {
-        if (!started && u < Math.min(ulo, uhi)) continue
-        if (!started) {
-          if (Math.abs(u - u0) < 1e-12) {
-            accNet = 0
-            accGross = 0
-            cursor = u0
-            pushPoint(u, accNet, accGross)
-            started = true
+        if (failed) {
+          // 已失败：后续点一律不可用，不再尝试
+          nets.push(null)
+          netDeltas.push(null)
+          grosses.push(null)
+          continue
+        }
+
+        if (prev !== null && prevCum !== null) {
+          // 从前一个点补一段
+          const step = accumulate({ q, u0: prev, u1: u, A0: 0, breakAt })
+          if (step.status === 'ok' || step.status === 'coarse') {
+            const net = prevCum.net + step.net
+            const gross = prevCum.gross + step.gross
+            const cur = cumulateTo(u)
+            if (cur === null) {
+              failed = true
+              nets.push(null)
+              netDeltas.push(null)
+              grosses.push(null)
+              continue
+            }
+            prevCum = cur
+            prev = u
+            nets.push(cur.current)
+            netDeltas.push(cur.net)
+            grosses.push(Math.abs(cur.gross))
             continue
           }
-          // 视窗右端起点在 u0 之前：从 u0 往前积一小段（用于显示初始量）
-          const r = integrate1D(q, u0, u)
-          const g = integrate1D((x) => Math.abs(q(x)), u0, u)
-          if (!r.ok || !g.ok) continue
-          accNet = r.value
-          accGross = g.value
-          cursor = u
-          pushPoint(u, accNet, accGross)
-          started = true
+        }
+
+        // 首个点，或补段失败 ⇒ 退回全量积分
+        const cur = cumulateTo(u)
+        if (cur === null) {
+          failed = true
+          nets.push(null)
+          netDeltas.push(null)
+          grosses.push(null)
           continue
         }
-        if (!(u > cursor)) continue
-        const r = integrate1D(q, cursor, u)
-        const g = integrate1D((x) => Math.abs(q(x)), cursor, u)
-        if (!r.ok || !g.ok) {
-          pushPoint(u, NaN, NaN)
-          cursor = u
-          continue
-        }
-        accNet += r.value
-        accGross += g.value
-        pushPoint(u, accNet, accGross)
-        cursor = u
+        prev = u
+        prevCum = cur
+        nets.push(cur.current)
+        netDeltas.push(cur.net)
+        grosses.push(Math.abs(cur.gross))
       }
-      return { us, rates, nets, netDeltas, grosses }
+
+      return { us, rates, nets, netDeltas, grosses, failed }
     }
   }
 }

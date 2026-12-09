@@ -110,19 +110,111 @@ export function useAccumulatedQuantity() {
   const uMin = computed(() => view.lo)
   const uMax = computed(() => view.hi)
 
+  const tankLimit = computed(() => {
+    const b = built.value
+    if (!b || b.caseDef.id !== 'tank' || !b.capacity) return null
+    const cap = b.capacity
+    const A0 = b.model.A0
+    const domain = currentPreset.value?.domain
+    if (!Array.isArray(domain)) return null
+    const [lo, hi] = domain
+
+    // 初始体积必须合法
+    if (!(A0 >= -1e-9 && A0 <= cap + 1e-9)) {
+      return { kind: 'invalid-init', at: lo, note: `初始储水 ${A0} cm³ 超出 [0, ${cap}] 的合法范围。` }
+    }
+
+    // 扫描首次越界时刻
+    const N = 4000
+    const rate0 = b.model.q(lo)
+    const atStartEmpty = A0 <= 1e-9 && rate0 > 0 // 初始空箱但正在注水：合法起点
+    const atStartFull = A0 >= cap - 1e-9 && rate0 < 0 // 初始满箱但正在排水：合法起点
+
+    let boundaryAt = null
+    let kind = null
+    for (let i = 1; i <= N; i += 1) {
+      const t = lo + ((hi - lo) * i) / N
+      const st = b.model.at(t)
+      const V = st.current
+      if (!Number.isFinite(V)) continue
+      if (V > cap + 1e-7) {
+        // 二分细化
+        let a = lo + ((hi - lo) * (i - 1)) / N
+        let c = t
+        for (let k = 0; k < 60; k += 1) {
+          const m = (a + c) / 2
+          const vm = b.model.at(m).current
+          if (!Number.isFinite(vm)) break
+          if (vm > cap) c = m
+          else a = m
+        }
+        boundaryAt = (a + c) / 2
+        kind = 'full'
+        break
+      }
+      if (V < -1e-7) {
+        let a = lo + ((hi - lo) * (i - 1)) / N
+        let c = t
+        for (let k = 0; k < 60; k += 1) {
+          const m = (a + c) / 2
+          const vm = b.model.at(m).current
+          if (!Number.isFinite(vm)) break
+          if (vm < 0) c = m
+          else a = m
+        }
+        boundaryAt = (a + c) / 2
+        kind = 'empty'
+        break
+      }
+    }
+
+    if (boundaryAt === null) return null
+    const label =
+      kind === 'full'
+        ? `t = ${boundaryAt.toFixed(3)} s 时水箱注满（容量 ${cap} cm³）`
+        : `t = ${boundaryAt.toFixed(3)} s 时水箱抽空`
+    return {
+      kind,
+      at: boundaryAt,
+      note:
+        `${label}。此后的无溢流模型失效：界面停在边界处，不再按原流量继续累计` +
+        '（否则会推出一个物理上不存在的体积）。',
+      atStartEmpty,
+      atStartFull
+    }
+  })
+
+  /** 水箱的可用时间上限（有边界就收缩到边界） */
+  const effectiveMax = computed(() => {
+    const lim = tankLimit.value
+    const hi = uMax.value
+    if (lim && Number.isFinite(lim.at)) return Math.min(hi, lim.at)
+    return hi
+  })
+
+  /** 当前是否已经越过物理边界 */
+  const beyondBoundary = computed(() => {
+    const lim = tankLimit.value
+    if (!lim || !Number.isFinite(lim.at)) return false
+    return cursor.value > lim.at + 1e-9
+  })
+
   function setCursor(u) {
     const next = Number(u)
     if (!Number.isFinite(next)) return
-    cursor.value = clamp(next, uMin.value, uMax.value)
+    // v0.4.4：越界之后不再允许继续推进（游标上限收缩到物理边界）
+    cursor.value = clamp(next, uMin.value, effectiveMax.value)
   }
 
   function stepBy(du) {
     const span = uMax.value - uMin.value
+    const limit = effectiveMax.value
     let next = cursor.value + du
-    if (next >= uMax.value) {
-      if (loop.value) next = uMin.value
+    if (next >= limit) {
+      // 到达物理边界（或视窗右端）就停下：不越界继续跑
+      if (loop.value && limit >= uMax.value - 1e-12) next = uMin.value
       else {
-        next = uMax.value
+        next = limit
         pause()
       }
     }
@@ -147,7 +239,7 @@ export function useAccumulatedQuantity() {
 
   function play() {
     if (playing.value) return
-    if (cursor.value >= uMax.value - 1e-12) cursor.value = uMin.value
+    if (cursor.value >= effectiveMax.value - 1e-12) cursor.value = uMin.value
     playing.value = true
     lastTs = 0
     if (typeof requestAnimationFrame !== 'undefined') raf = requestAnimationFrame(tick)
@@ -241,6 +333,19 @@ export function useAccumulatedQuantity() {
   const snapshot = computed(() => {
     const b = built.value
     if (!b) return null
+    const lim = tankLimit.value
+    // 越过物理边界之后，不再按原流量继续累计 —— 那会推出一个不存在的体积。
+    // 直接把状态钉在边界时刻，并标成 out-of-range。
+    if (lim && Number.isFinite(lim.at) && cursor.value > lim.at + 1e-9) {
+      const atBoundary = b.model.at(lim.at)
+      if (atBoundary && Number.isFinite(atBoundary.current)) {
+        return {
+          ...atBoundary,
+          status: 'out-of-range',
+          note: lim.note
+        }
+      }
+    }
     return b.model.at(cursor.value)
   })
 
@@ -333,20 +438,28 @@ export function useAccumulatedQuantity() {
   /* ---------------------------------------------------------- 边界事件 */
 
   /**
-   * 水箱案例：检查是否会注满 / 抽空。
-   * 这里只做「提示」，不裁剪数据 —— 是否裁剪由界面决定并说明。
+   * 水箱案例的**物理边界时刻**（v0.4.4 修正）。
+   *
+   * v0.4.3 只给提示、不限制播放，于是线性流量预设会在 3.33 s 注满之后
+   * 继续按原流量算到 V = 76 cm³（容量 40）—— 一个物理上不存在的状态。
+   *
+   * 现在：先**扫描出首次离开可行域的时刻** t*，然后
+   *  - 时间游标上限收缩到 t*（图像只画到边界为止）；
+   *  - 播放到 t* 自动暂停；
+   *  - 越过 t* 之后不再按原流量累计（净变化量与储水量保持守恒）。
+   *
+   * 合法状态要区分：
+   *  - 初始空箱但正在注水（V₀ = 0、q > 0）：这是合法起点，不是「越界」；
+   *  - 初始满箱但正在排水（V₀ = capacity、q < 0）：同样合法。
    */
   const boundary = computed(() => {
-    const b = built.value
+    const lim = tankLimit.value
     const s = snapshot.value
-    if (!b || b.caseDef.id !== 'tank' || !b.capacity) return null
-    const V = s?.current
-    if (!Number.isFinite(V)) return null
-    if (V >= b.capacity - 1e-9) {
-      return { kind: 'full', note: `储水已达到容量上限 ${b.capacity} cm³。模型没有溢流项，之后的状态不再可信。` }
-    }
-    if (V <= 1e-9) {
-      return { kind: 'empty', note: '水箱已抽空。模型没有「抽空气」这一段物理，之后的状态不再可信。' }
+    if (!lim) return null
+    if (beyondBoundary.value) return { kind: lim.kind, note: lim.note, beyond: true }
+    // 恰好在边界上也算「到达」
+    if (Math.abs(cursor.value - lim.at) <= 1e-6 * Math.max(1, Math.abs(lim.at))) {
+      return { kind: lim.kind, note: lim.note, atBoundary: true }
     }
     return null
   })
@@ -516,6 +629,9 @@ export function useAccumulatedQuantity() {
     series,
     zeros,
     boundary,
+    tankLimit,
+    effectiveMax,
+    beyondBoundary,
     records,
     recordsMixed,
     addRecord,

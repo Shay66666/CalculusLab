@@ -710,3 +710,38 @@ test('变化率-49 参数约束：h₀ ≤ H、V₀ < Vmax、h < H 在建立模�
   assert.equal(createCylinderTank({ R: 1, H: 2, h0: 2, Q: 1 }).ok, true, 'h₀ = H 合法')
   assert.equal(createDilution({ V0: 10, M0: 20, Q: 2, Vmax: 10 }).ok, false, 'V₀ = Vmax 不合法')
 })
+
+/* ================================================================== */
+/* 十一、v0.4.4 时间域一致性                                           */
+/* ================================================================== */
+
+test('变化率-50 影子的声明时间域与 stateAt 完全一致', () => {
+  const cases = [
+    { H: 6, h: 2, x0: 5, vx: 1 },
+    { H: 6, h: 2, x0: 3, vx: -1 },
+    { H: 5, h: 1, x0: 0, vx: 2 },
+    { H: 6, h: 2, x0: 0, vx: 0 }
+  ]
+  for (const spec of cases) {
+    const m = createShadow(spec)
+    for (let t = -12; t <= 12; t += 0.37) {
+      const inState = m.stateAt(t).status === 'ok'
+      const inDomain = m.inDomain(t)
+      assert.equal(inState, inDomain, `params=${JSON.stringify(spec)} t=${t.toFixed(2)} 处两者不一致`)
+    }
+    // 声明域的两端也要与 stateAt 对齐
+    const d = m.limits.domain
+    if (Number.isFinite(d[0])) {
+      assert.equal(m.inDomain(d[0] - 1e-6), false, '声明域左端之外应不可用')
+      assert.equal(m.inDomain(d[0] + 1e-6), true, '声明域左端之内应可用')
+    }
+  }
+})
+
+test('变化率-51 影子：x0 > 0 且 vx > 0 时允许负时间（行人仍在灯柱同侧）', () => {
+  const m = createShadow({ H: 6, h: 2, x0: 5, vx: 1 })
+  assert.ok(m.limits.domain[0] < 0, '声明域左端应为负（−x₀/v = −5）')
+  near(m.limits.domain[0], -5, 1e-12)
+  assert.equal(m.stateAt(-4).status, 'ok')
+  assert.equal(m.stateAt(-6).status, 'out-of-range')
+})

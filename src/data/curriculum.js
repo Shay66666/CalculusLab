@@ -290,10 +290,10 @@ export const chapters = [
       },
       {
         slug: 'projectile',
-        title: '抛体运动（二维）',
-        status: 'planned',
-        phase: 'v0.4.x',
-        summary: '把一维运动学扩展到两个方向：水平匀速、竖直匀加速，合成轨迹。',
+        title: '二维抛体运动与微积分建模',
+        status: 'ready',
+        phase: 'v0.4.4',
+        summary: '把一维运动的结论扩展到两个方向，消参得轨迹方程，并研究最优抛射角。',
         focus: ['运动的分解', '参数方程', '轨迹方程']
       },
       {

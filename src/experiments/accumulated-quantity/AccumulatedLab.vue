@@ -31,6 +31,8 @@ const {
   cursor,
   uMin,
   uMax,
+  effectiveMax,
+  tankLimit,
   setCursor,
   stepBy,
   playing,
@@ -216,6 +218,7 @@ const capacity = computed(() => built.value?.capacity ?? null)
           <span class="stage__hint-sep" />
           <span class="stage__hint-dim">
             拖动 = 游标；空格 = 播放。{{ sameWhenSignStable?.equal ? '当前两量相等（未变号）' : '当前两量不等（变过号）' }}
+            <template v-if="tankLimit?.note">　⚠ {{ tankLimit.note }}</template>
           </span>
         </div>
       </div>
@@ -238,7 +241,7 @@ const capacity = computed(() => built.value?.capacity ?? null)
           class="transport__range"
           type="range"
           :min="uMin"
-          :max="uMax"
+          :max="effectiveMax"
           step="any"
           :value="cursor"
           :aria-label="`${axisSymbol} 游标`"
