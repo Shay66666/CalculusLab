@@ -170,7 +170,7 @@ const analyticRows = computed(() => {
           <span class="mono">|x|</span> 就在那一个点上倒下。
         </p>
         <p class="warn">
-          反过来也要说清楚：条件不满足**并不等于**结论一定失败。
+          反过来也要说清楚：条件不满足<b>并不等于</b>结论一定失败。
           本实验的反例是精心挑的 —— 已经确认它们结论确实失败了。
         </p>
       </section>

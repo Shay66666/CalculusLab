@@ -158,7 +158,7 @@ const stack = [
           <h2 class="section-head__title">课程地图</h2>
         </div>
         <p class="section-head__note">
-          已上线「动态函数绘制」「黎曼和与定积分定义」「变上限积分与微积分基本定理」「切线斜率与导数定义」，其余实验保留入口并明确标注为待开发 —— 不做没有内容的假功能。
+          9 个章节、30 个实验已全部上线。每个实验都有可操作的图像、教学原理与思考题，不做没有内容的假功能。
         </p>
       </header>
 
@@ -200,7 +200,7 @@ const stack = [
         </li>
       </ul>
       <p class="stack__note">
-        第一阶段为纯前端架构：无数据库、无后端服务，打开即用，便于在机房、教室和个人电脑上直接部署。
+        纯前端架构：无数据库、无后端服务，打开即用，便于在机房、教室和个人电脑上直接部署。
       </p>
     </section>
 
@@ -208,7 +208,7 @@ const stack = [
       <span class="home-footer__mark">∫</span>
       <p>
         Calculus Lab · 微积分交互式可视化教学平台 ·
-        <span class="mono">v0.1.0</span> · 第一阶段
+        <span class="mono">v1.0.0-rc.1</span> · 全部 30 个实验
       </p>
     </footer>
   </main>

@@ -194,7 +194,7 @@ const viewOptions = [
             {{ singlePointCheck.note }}
           </p>
           <p v-if="disc && !disc.fixableByRedefinition" class="ins__warn">
-            这是{{ disc.label }}：只改一个点的函数值**无法**修好它。要恢复连续必须改函数本身。
+            这是{{ disc.label }}：只改一个点的函数值<b>无法</b>修好它。要恢复连续必须改函数本身。
           </p>
         </section>
 
@@ -233,7 +233,7 @@ const viewOptions = [
         <section class="ins__sec">
           <h3 class="ins__h">介值定理</h3>
           <p class="ins__tex">
-            若 f 在闭区间 [a, b] 上连续，则 f 能取到 f(a) 与 f(b) 之间的**一切**值。
+            若 f 在闭区间 [a, b] 上连续，则 f 能取到 f(a) 与 f(b) 之间的<b>一切</b>值。
           </p>
           <p class="ins__dim ins__dim--tight">
             条件：① 闭区间；② 连续。结论是<b>存在性</b> —— 不保证唯一，也不要求单调。
@@ -282,7 +282,7 @@ const viewOptions = [
         <section class="ins__sec">
           <h3 class="ins__h">最值定理</h3>
           <p class="ins__tex">
-            若 f 在闭区间 [a, b] 上连续，则 f 在该区间上**一定取到**最大值与最小值。
+            若 f 在闭区间 [a, b] 上连续，则 f 在该区间上<b>一定取到</b>最大值与最小值。
           </p>
           <p class="ins__dim ins__dim--tight">
             这只是充分条件：不连续的函数也可能有最值。但「连续 + 闭区间」两条都去掉，就一定有反例。

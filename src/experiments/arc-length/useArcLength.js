@@ -59,6 +59,8 @@ export function useArcLength() {
   const ratio = computed(() => {
     const f = preset.value.f
     const n = segments.value
+    // 分割数已顶到上限时不再谈「再加密一倍」
+    if (n * 2 > 400) return { ratio: null, note: '已到最大分割数 400，无法再加密一倍' }
     const e1 = polylineLength(f, a.value, b.value, n)
     const e2 = polylineLength(f, a.value, b.value, n * 2)
     const L = exact.value.length

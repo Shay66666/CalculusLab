@@ -64,7 +64,7 @@ const num = (v) => (v === null || v === undefined ? '—' : Number.isFinite(v) ?
           </div>
         </div>
         <p class="warn">
-          三项必须**同时**换。只换被积函数、不乘 φ′(t)，结果一定错 —— 下面的「漏掉微分因子」一行就是那个错误答案。
+          三项必须<b>同时</b>换。只换被积函数、不乘 φ′(t)，结果一定错 —— 下面的「漏掉微分因子」一行就是那个错误答案。
         </p>
       </section>
 
@@ -109,7 +109,7 @@ const num = (v) => (v === null || v === undefined ? '—' : Number.isFinite(v) ?
           {{ definite?.agree ? '前两行一致 → 换元正确（两条独立积分路径）。' : '前两行不一致：检查 φ 的区间是否被正确映射。' }}
         </p>
         <p v-if="definite?.jacobianMatters" class="warn">
-          第三行明显不同：这就是「漏掉微分因子」的后果。数值差多少并不重要，重要的是它**不是同一个积分**。
+          第三行明显不同：这就是「漏掉微分因子」的后果。数值差多少并不重要，重要的是它<b>不是同一个积分</b>。
         </p>
       </section>
 

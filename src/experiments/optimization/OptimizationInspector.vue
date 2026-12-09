@@ -270,7 +270,7 @@ const bestLabel = computed(() => {
           </div>
 
           <p class="ins__dim ins__dim--tight">
-            这些点是**数值候选**：<template v-if="classified.some((c) => c.kind === 'neither')">
+            这些点是<b>数值候选</b>：<template v-if="classified.some((c) => c.kind === 'neither')">
               「不是极值」表示 f′ 在该点两侧同号（水平切线但函数继续单调）。</template>
             有限采样无法保证找到任意函数的全部临界点，所以不能宣称「已经找到所有极值」。
           </p>

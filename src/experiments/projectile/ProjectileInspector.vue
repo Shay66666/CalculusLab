@@ -212,7 +212,7 @@ const angleAt45 = computed(() => analyticOpt.value?.at45)
             </div>
           </div>
           <p class="ins__dim ins__dim--tight">
-            这三个量**不是一回事**：射程是水平距离；位移的模是起点到当前点的直线；
+            这三个量<b>不是一回事</b>：射程是水平距离；位移的模是起点到当前点的直线；
             路程是沿轨迹的长度（单调不减，且总是不小于位移的模）。
           </p>
         </div>

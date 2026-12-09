@@ -191,7 +191,7 @@ const recordHeaders = computed(() => ['t / s', currentCase.value.symbolLabel ?? 
           </div>
           <p v-if="state?.status === 'kink' && state.oneSided" class="ins__warn">
             这一刻正好在边界上：左侧 {{ fmt(state.oneSided.leftDhdt, 4) }}、右侧
-            {{ fmt(state.oneSided.rightDhdt, 4) }}。两侧不等，所以**该点没有导数**；
+            {{ fmt(state.oneSided.rightDhdt, 4) }}。两侧不等，所以<b>该点没有导数</b>；
             上面显示的是左值（模型内），不是跨界中心差商。
           </p>
           <p class="ins__dim ins__dim--tight">
@@ -225,7 +225,7 @@ const recordHeaders = computed(() => ['t / s', currentCase.value.symbolLabel ?? 
           </table>
           <p class="ins__dim ins__dim--tight">
             解析值来自手推公式；数值值来自对状态曲线做中心差分 —— 两条路径不共享任何一步计算。
-            数值一侧的误差受步长与舍入共同影响，这里给的是**误差估计**，不是严格误差界。
+            数值一侧的误差受步长与舍入共同影响，这里给的是<b>误差估计</b>，不是严格误差界。
           </p>
           <p v-if="numeric && numeric.note" class="ins__dim ins__dim--tight">{{ numeric.note }}</p>
           <p v-if="numeric && numeric.method" class="ins__dim ins__dim--tight">

@@ -78,8 +78,8 @@ const gap = computed(() => {
         <h3 class="sec__h">切片数 <span class="chip chip--xs chip--plain mono">{{ slices }}</span></h3>
         <input class="range" type="range" min="2" max="80" step="1" :value="slices" @input="setSlices(Number($event.target.value))" />
         <p class="dim dim--tight">
-          切片只改变**示意精度**，不改变体积。片数越多，椭圆柱片越薄，看起来越像实心体。
-          体积一栏是自适应 Simpson 的**数值积分参考值**，不是闭式解。
+          切片只改变<b>示意精度</b>，不改变体积。片数越多，椭圆柱片越薄，看起来越像实心体。
+          体积一栏是自适应 Simpson 的<b>数值积分参考值</b>，不是闭式解。
         </p>
       </section>
 
@@ -122,7 +122,7 @@ const gap = computed(() => {
         <h3 class="sec__h">适用条件</h3>
         <ul class="cond">
           <li>截面垂直于旋转轴，且截面积可写成 π·r(x)² 的形式；</li>
-          <li>圆盘法要求区域**紧贴**旋转轴（内半径为 0）；否则必须用圆环法；</li>
+          <li>圆盘法要求区域<b>紧贴</b>旋转轴（内半径为 0）；否则必须用圆环法；</li>
           <li>截面积处处非负 —— 半径取绝对值，体积不会因为曲线在轴下方而变成负数。</li>
         </ul>
       </section>

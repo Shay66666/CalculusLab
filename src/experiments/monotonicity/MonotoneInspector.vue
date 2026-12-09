@@ -85,7 +85,7 @@ const secondText = computed(() => (showDdf.value ? '收起 f″ 图' : '展开 f
         <div class="rule">
           <p class="rule__t">第一充分条件（看符号变化）</p>
           <p class="rule__d">
-            f′ 左正右负 ⇒ 极大；左负右正 ⇒ 极小。符号**不变** ⇒ 不是极值。
+            f′ 左正右负 ⇒ 极大；左负右正 ⇒ 极小。符号<b>不变</b> ⇒ 不是极值。
             这条判据对不可导点也适用，只要 f 在该点连续。
           </p>
         </div>

@@ -153,7 +153,7 @@ const formula = computed(() => {
           </div>
         </div>
         <p v-if="remainder" class="dim dim--tight">
-          上界用的是 |f⁽ⁿ⁺¹⁾| 在 [x₀, x] 上的**采样最大**值 M ≈ {{ fmt(remainder.M, 4) }}，
+          上界用的是 |f⁽ⁿ⁺¹⁾| 在 [x₀, x] 上的<b>采样最大</b>值 M ≈ {{ fmt(remainder.M, 4) }}，
           按 M·|x−x₀|ⁿ⁺¹/(n+1)! 估出。采样可能低估真实上界，所以这是参考值，不是严格不等式。
         </p>
         <p v-else class="warn">该函数没有提供解析的第 n+1 阶导数，余项只给数值差，不给上界。</p>

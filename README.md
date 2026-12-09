@@ -4,7 +4,7 @@
 
 面向大学微积分课程：教师可以投到大屏上边讲边改参数，学生可以自己在浏览器里反复试验 —— 结论不是被告诉的，是被看出来的。
 
-> 当前版本 **v0.7.0**（全部 30 个实验已上线）：已完成平台首页、统一实验页面框架、**动态函数绘制**、
+> 当前版本 **v1.0.0-rc.1**（发布候选，全部 30 个实验已上线）：已完成平台首页、统一实验页面框架、**动态函数绘制**、
 > **黎曼和与定积分定义**、**变上限积分与微积分基本定理**、**切线斜率与导数定义**、
 > **一维运动学（物理情景与数学建模）**、**最优化建模（从实际问题到最优解）**、
 > **相关变化率（两个量之间的传导）**、**累积量与总量（定积分的物理应用）**、
@@ -107,6 +107,18 @@
 
 ---
 
+## 0. 教师怎么用
+
+1. **打开首页**，从左侧「课程章节」或首页「课程地图」进入任一实验。
+2. 每个实验左上是**主图**（可拖动、可旋转），右侧是**参数面板**，下面是**教学原理 / 思考题**。
+3. 面板里的滑块与开关就是这门课要讲的那几个变量；顶部 chip 显示当前预设与关键读数。
+4. 点右上角 **⌕ 全屏图标** 进入课堂全屏（投影时用），Esc 退出。
+5. 状态会自动保存在本机浏览器，刷新后回到上次的预设与参数。
+
+> 全部实验都是纯前端页面，无需登录、无需联网（首次打开后静态资源已缓存）。
+
+---
+
 ## 1. 快速开始
 
 ```bash
@@ -129,11 +141,22 @@ npm run preview
 npm test
 ```
 
-打开 `http://127.0.0.1:5173/#/lab/function-plotter`（动态函数绘制）、
-`http://127.0.0.1:5173/#/lab/riemann`（黎曼和与定积分）、
-`http://127.0.0.1:5173/#/lab/accumulation`（变上限积分）、
-`http://127.0.0.1:5173/#/lab/derivative-definition`（导数定义）或
-`http://127.0.0.1:5173/#/lab/kinematics`（一维运动学）即可进入已上线的实验。
+打开 `http://127.0.0.1:5173/` 进入首页，从课程地图进入任一实验（30 个全部可用）。
+常用入口：`#/lab/function-plotter`、`#/lab/riemann`、`#/lab/derivative-graph`、
+`#/lab/surface-contour`、`#/lab/euler-method`、`#/lab/kinematics`。
+
+### 部署到 GitHub Pages
+
+```bash
+npm ci
+npm run build                     # base 默认为 /CalculusLab/（仓库名）
+# 仓库名不同：VITE_BASE=/<repo>/ npm run build
+# 用户站点根目录：VITE_BASE=/ npm run build
+npx vite preview --port 4173       # 本地核对 http://127.0.0.1:4173/CalculusLab/
+```
+
+把 `dist/` 推到 `gh-pages` 分支即可；`public/.nojekyll` 已随产物一起构建，
+保证 `_` 开头的资源不被 Jekyll 过滤。详细验收记录见 `docs/RELEASE-CHECKLIST.md`。
 
 > 路由使用 **hash 模式**，地址里会带一个 `#`。这样在纯静态托管（GitHub Pages）
 > 上直接访问或刷新 `/lab/function-plotter` 都不会 404，详见第 21 节。
@@ -1825,6 +1848,7 @@ npm test
 | v0.5.0 | 136 | 136 | 420 | 本次跑 `sequenceLimit.test.mjs`（23，新增）+ `functionLimit.test.mjs`（25，新增）+ `projectile.test.mjs`（40，含 5 条修复回归）+ `accumulatedQuantity.test.mjs`（48，含 2 条修复回归） |
 | v0.5.1 | 97 | 97 | 508 | 本次跑 `infinitesimal.test.mjs`（19，新增）+ `continuity.test.mjs`（29，新增）+ `sequenceLimit.test.mjs`（24，含 1 条修正）+ `functionLimit.test.mjs`（25，含 4 条修复回归） |
 | v0.5.2 | 275 | 275 | 386 | 本次跑 `derivativeApps.test.mjs`（56，新增）+ `differentiation.test.mjs`（120，导数内核回归）+ `core.test.mjs`（45，核心回归）+ `optimization.test.mjs`（54，导数应用相关回归）。浏览器实测 51 项全过（`scripts/verify-derivative-apps.mjs`） |
+| v1.0.0-rc.1 | 779 | 779 | 0 | **全量一次跑完**（762 历史 + 17 条验收回归）；无跳过、无超时。30 个入口浏览器验收 87 项全过（`scripts/verify-all.mjs`） |
 | v0.7.0 | 101 | 101 | 661 | 本次跑 `multivariable.test.mjs`（31，新增）+ `seriesOde.test.mjs`（35，含 5 项修复回归）+ `integralApps.test.mjs`（35）。浏览器实测 39 项全过（`scripts/verify-multivariable.mjs`） |
 | v0.6.0 | 126 | 126 | 605 | 本次跑 `seriesOde.test.mjs`（35，新增）+ `integralApps.test.mjs`（35，含 5 项修复回归）+ `derivativeApps.test.mjs`（56，导数应用回归）。浏览器实测 34 项全过（`scripts/verify-series-ode.mjs`） |
 | v0.5.3 | 146 | 146 | 551 | 本次跑 `integralApps.test.mjs`（35，新增）+ `derivativeApps.test.mjs`（56，含洛必达 / 中值定理修复回归）+ `integration.test.mjs`（55，积分内核）。浏览器实测 39 项全过（`scripts/verify-integral-apps.mjs`） |

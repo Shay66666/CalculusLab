@@ -18,7 +18,7 @@ import { useDoubleIntegral } from './useDoubleIntegral.js'
 
 const api = useDoubleIntegral()
 const { state: ui } = useUiState()
-const { preset, nx, ny, traces, approx, reference, error, halving, cells, tooMany } = api
+const { preset, nx, ny, traces, approx, reference, error, halving, cells, tooMany, drawnCells } = api
 
 const tabs = [
   { key: 'theory', index: '01', label: '教学原理' },
@@ -57,7 +57,16 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFs))
 
 watch([() => api.presetId.value, nx, ny], () => api.persist())
 
-const status = computed(() => `${nx.value}×${ny.value} = ${cells.value} 块　近似 ${fmt(approx.value.sum, 6)}`)
+/**
+ * 数值是否可用：必须看 ok。
+ * ok=false 表示有格子取不到值（只覆盖了部分区域），这时读数必须显示「不可用」，
+ * 不能把一个残值当成积分近似。
+ */
+const sumText = computed(() => (approx.value.ok && approx.value.sum !== null ? fmt(approx.value.sum, 6) : '不可用'))
+const refText = computed(() => (reference.value.ok && reference.value.signed !== null ? fmt(reference.value.signed, 6) : '不可用'))
+const absText = computed(() => (reference.value.ok && reference.value.absolute !== null ? fmt(reference.value.absolute, 6) : '不可用'))
+
+const status = computed(() => `${nx.value}×${ny.value} = ${cells.value} 块　近似 ${sumText.value}`)
 </script>
 
 <template>
@@ -78,7 +87,7 @@ const status = computed(() => `${nx.value}×${ny.value} = ${cells.value} 块　�
       </div>
       <div class="stage__hint">
         <span class="mono">
-          近似 {{ fmt(approx.sum, 6) }}　参考 {{ fmt(reference.signed, 6) }}　几何体积 {{ fmt(reference.absolute, 6) }}
+          近似 {{ sumText }}　参考 {{ refText }}　几何体积 {{ absText }}
         </span>
       </div>
     </section>
@@ -126,16 +135,17 @@ const status = computed(() => `${nx.value}×${ny.value} = ${cells.value} 块　�
         <h3 class="sec__h">分割数</h3>
         <div class="row">
           <span class="mono label">n_x</span>
-          <input class="range" type="range" min="1" max="40" step="1" :value="nx" @input="api.setNx(Number($event.target.value))" />
+          <input class="range" type="range" min="1" :max="api.MAX_PER_AXIS" step="1" :value="nx" @input="api.setNx(Number($event.target.value))" />
           <span class="mono val">{{ nx }}</span>
         </div>
         <div class="row">
           <span class="mono label">n_y</span>
-          <input class="range" type="range" min="1" max="40" step="1" :value="ny" @input="api.setNy(Number($event.target.value))" />
+          <input class="range" type="range" min="1" :max="api.MAX_PER_AXIS" step="1" :value="ny" @input="api.setNy(Number($event.target.value))" />
           <span class="mono val">{{ ny }}</span>
         </div>
         <p class="dim dim--tight">
-          共 {{ cells }} 块（上限 1200）。三维对象太多会让浏览器卡顿，所以锁死了上限。
+          共 {{ cells }} 块：计算用全部 {{ cells }} 块；画面上抽样绘制 {{ drawnCells }} 块
+          （每方向上限 {{ api.MAX_PER_AXIS }}，总数上限 1200）。
         </p>
       </section>
 
@@ -145,11 +155,11 @@ const status = computed(() => `${nx.value}×${ny.value} = ${cells.value} 块　�
         <div class="kv">
           <div class="kv-row">
             <span>分割求和（近似）</span>
-            <span class="mono">{{ fmt(approx.sum, 6) }}</span>
+            <span class="mono">{{ sumText }}</span>
           </div>
           <div class="kv-row kv-row--em">
             <span>有向积分（参考）</span>
-            <span class="mono">{{ fmt(reference.signed, 6) }}</span>
+            <span class="mono">{{ refText }}</span>
           </div>
           <div class="kv-row">
             <span>手推解析值</span>
@@ -157,7 +167,7 @@ const status = computed(() => `${nx.value}×${ny.value} = ${cells.value} 块　�
           </div>
           <div class="kv-row">
             <span>几何体积 ∫|f|</span>
-            <span class="mono">{{ fmt(reference.absolute, 6) }}</span>
+            <span class="mono">{{ absText }}</span>
           </div>
           <div class="kv-row">
             <span>|近似 − 参考|</span>
@@ -165,10 +175,16 @@ const status = computed(() => `${nx.value}×${ny.value} = ${cells.value} 块　�
           </div>
         </div>
         <p v-if="halving" class="dim dim--tight">
-          网格细化一倍，误差缩小
-          <b>{{ halving.ratio === null ? '—' : `${halving.ratio.toFixed(1)} 倍` }}</b>
-          <span v-if="halving.ratio !== null">（中点法则 O(1/n²)，理论上约 4 倍）</span>
-          <span v-else>{{ halving.note }}</span>
+          <template v-if="halving.capped">
+            <b>当前网格已到上限 {{ api.MAX_PER_AXIS }}×{{ api.MAX_PER_AXIS }}，无法再细化一倍</b>
+            —— 所以不给出「误差缩小几倍」的读数。把网格调小之后才能观察收敛比。
+          </template>
+          <template v-else>
+            网格细化一倍，误差缩小
+            <b>{{ halving.ratio === null ? '—' : `${halving.ratio.toFixed(1)} 倍` }}</b>
+            <span v-if="halving.ratio !== null">（中点法则在光滑函数上是渐近 O(1/n²)：n 加倍误差约缩 4 倍，这只是<b>渐近规律</b>，不是每一步都成立）</span>
+            <span v-else>{{ halving.note }}</span>
+          </template>
         </p>
       </section>
 
@@ -180,8 +196,12 @@ const status = computed(() => `${nx.value}×${ny.value} = ${cells.value} 块　�
 
       <section class="sec">
         <h3 class="sec__h">有向积分 vs 几何体积</h3>
+        <p v-if="!approx.ok || !reference.ok" class="warn">
+          当前区域有格子取不到值（或被积函数无定义），近似值与参考值都标为「不可用」——
+          跳过一部分区域之后算出来的数不是积分。
+        </p>
         <p class="warn">
-          这两列不是同一个量。有向积分把负值**减掉**，几何体积把负值**取绝对值加上**。
+          这两列不是同一个量。有向积分把负值<b>减掉</b>，几何体积把负值<b>取绝对值加上</b>。
           当前区域里负值点占比约 {{ (reference.negativeShare * 100).toFixed(0) }}%。
         </p>
       </section>

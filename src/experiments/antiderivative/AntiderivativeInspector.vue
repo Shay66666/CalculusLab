@@ -78,12 +78,12 @@ const checkText = computed(() => {
             <span class="mono val">{{ fmt(Cb, 3) }}</span>
           </div>
           <p class="warn">
-            左支（x &lt; 0）与右支（x &gt; 0）是**两个**独立的定义区间，常数可以不同。
+            左支（x &lt; 0）与右支（x &gt; 0）是<b>两个</b>独立的定义区间，常数可以不同。
             没有一个原函数能跨过 x = 0 把两支连起来 —— 那里函数根本没定义。
           </p>
         </template>
         <p v-else class="dim dim--tight">
-          拖动 C：曲线整体上下平移，但每一点的**斜率不变**。这正是「原函数不唯一、相差一个常数」的图面含义。
+          拖动 C：曲线整体上下平移，但每一点的<b>斜率不变</b>。这正是「原函数不唯一、相差一个常数」的图面含义。
         </p>
       </section>
 
@@ -128,7 +128,7 @@ const checkText = computed(() => {
           </div>
         </div>
         <p class="dim dim--tight">
-          数值差商只用来**核对**解析导数，不参与判定。<span class="mono">F(x) = x|x|/2</span>
+          数值差商只用来<b>核对</b>解析导数，不参与判定。<span class="mono">F(x) = x|x|/2</span>
           这类在被积点不可导的情形，差商也会给出错误的结果。
         </p>
       </section>

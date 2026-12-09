@@ -81,7 +81,7 @@ const insideText = computed(() => (atX.value.inside ? '在收敛开区间内' : 
         </div>
         <p class="note" :class="atX.inside ? 'is-ok' : 'is-bad'">{{ insideText }}</p>
         <p class="dim dim--tight">
-          注意：这里只比较**一个点**上的一次取值。单点误差小，不能推出「级数在区间上收敛」——
+          注意：这里只比较<b>一个点</b>上的一次取值。单点误差小，不能推出「级数在区间上收敛」——
           收敛是整段区间上的命题。
         </p>
       </section>
@@ -99,7 +99,7 @@ const insideText = computed(() => (atX.value.inside ? '在收敛开区间内' : 
           </div>
         </div>
         <p class="dim dim--tight">
-          R 只给出**开区间**。两个端点必须单独判定 —— 这是本节最重要的一句话。
+          R 只给出<b>开区间</b>。两个端点必须单独判定 —— 这是本节最重要的一句话。
         </p>
         <ul v-if="endpoints.length" class="eps">
           <li v-for="(e, i) in endpoints" :key="i" :class="e.converge ? 'is-ok' : 'is-bad'">
@@ -116,7 +116,7 @@ const insideText = computed(() => (atX.value.inside ? '在收敛开区间内' : 
       <section class="sec">
         <h3 class="sec__h">别用有限项证明收敛</h3>
         <p class="warn">
-          界面上看到「N 加大后曲线更贴了」，那只是**有限个 N 的观察**。收敛要求 N → ∞ 时误差 → 0，
+          界面上看到「N 加大后曲线更贴了」，那只是<b>有限个 N 的观察</b>。收敛要求 N → ∞ 时误差 → 0，
           这是数学命题，不是采样现象。工程上可以用它估计误差大小，不能宣布级数收敛。
         </p>
         <p class="note">{{ preset.note }}</p>

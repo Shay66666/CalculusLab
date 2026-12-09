@@ -13,7 +13,10 @@ const { presets, presetId, preset, setPreset, a, b, setA, setB, bounds, segments
 const showPoly = defineModel('showPoly', { type: Boolean, default: true })
 const showSurface = defineModel('showSurface', { type: Boolean, default: false })
 
-const num = (v, d = 6) => (v === null || v === undefined ? '—' : fmt(v, d))
+/** 数值是否可用：积分失败（有采样点取不到值）时一律显示「不可用」 */
+const num = (v, d = 6) => (v === null || v === undefined ? '不可用' : fmt(v, d))
+const exactOk = computed(() => exact.value.ok && exact.value.length !== null)
+const surfaceOk = computed(() => surface.value.ok && surface.value.area !== null)
 
 /**
  * 手推解析值只在**预设的默认区间**上成立（π/2 是 [0,1] 上的弧长）。
@@ -97,7 +100,7 @@ const boundNote = computed(() => {
         <div class="kv">
           <div class="kv-row kv-row--em">
             <span>弧长（积分）L</span>
-            <span class="mono">{{ num(exact.length) }}</span>
+            <span class="mono">{{ exactOk ? num(exact.length) : '不可用' }}</span>
           </div>
           <div class="kv-row">
             <span>折线长度</span>
@@ -109,7 +112,7 @@ const boundNote = computed(() => {
           </div>
           <div class="kv-row">
             <span>曲面面积 S</span>
-            <span class="mono">{{ num(surface.area) }}</span>
+            <span class="mono">{{ surfaceOk ? num(surface.area) : '不可用' }}</span>
           </div>
         </div>
         <p class="dim dim--tight">
@@ -118,7 +121,9 @@ const boundNote = computed(() => {
         <p v-if="ratio" class="dim dim--tight">
           n → 2n 时误差缩小
           <b>{{ ratio.ratio === null ? '—' : `${ratio.ratio.toFixed(1)} 倍` }}</b>
-          <span v-if="ratio.ratio !== null">（光滑曲线理论上是 4 倍，即 O(1/n²)）</span>
+          <span v-if="ratio.ratio !== null">
+            （光滑曲线上这是<b>渐近</b>规律：误差 ~ C/n²，n 加倍约缩 4 倍；弯曲剧烈或端点竖直时会更慢，不是每步都成立）
+          </span>
           <span v-else>{{ ratio.note }}</span>
         </p>
       </section>

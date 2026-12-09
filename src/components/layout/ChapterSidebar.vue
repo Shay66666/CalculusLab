@@ -77,14 +77,14 @@ const progressPercent = computed(() => Math.round((stats.ready / stats.total) * 
 
     <div class="sidebar__foot">
       <div class="sidebar__progress">
-        <span class="sidebar__progress-label">第一阶段进度</span>
+        <span class="sidebar__progress-label">课程完成度</span>
         <span class="sidebar__progress-value">{{ progressPercent }}%</span>
       </div>
       <div class="sidebar__bar">
         <span class="sidebar__bar-fill" :style="{ width: progressPercent + '%' }" />
       </div>
       <p class="sidebar__note">
-        平台骨架与动态函数绘制已完成，其余实验保留入口并标记为待开发。
+        30 个教学实验已全部上线，覆盖 9 个章节。当前版本 v1.0.0-rc.1（发布候选）。
       </p>
     </div>
   </aside>

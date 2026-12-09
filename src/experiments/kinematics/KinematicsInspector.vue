@@ -281,7 +281,7 @@ function onParam(item, value) {
           </p>
           <p class="ins__dim ins__dim--tight">
             二阶中心差分的舍入误差按 ε/h² 放大、截断误差按 h² 下降，因此典型最优步长量级是 ε<sup>1/4</sup>；
-            三阶公式则是 ε<sup>1/3</sup> 量级。**不能说「二阶差分的最优步长一定比一阶更小」** ——
+            三阶公式则是 ε<sup>1/3</sup> 量级。<b>不能说「二阶差分的最优步长一定比一阶更小」</b> ——
             系数、函数尺度与高阶导数的量级都会改变结论。
           </p>
           <p class="ins__dim ins__dim--tight">

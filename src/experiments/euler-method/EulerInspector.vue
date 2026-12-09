@@ -51,7 +51,7 @@ const statusText = computed(() => {
         <h3 class="sec__h">显式欧拉公式</h3>
         <figure class="tex"><MathTex :tex="String.raw`y_{n+1}=y_n+h\,f(x_n,\,y_n),\quad x_{n+1}=x_n+h`" display /></figure>
         <p class="dim dim--tight">
-          只用了**起点**的斜率，走直线到下一步。这正是它一阶精度的来源（局部误差 O(h²)，整体误差 O(h)）。
+          只用了<b>起点</b>的斜率，走直线到下一步。这正是它一阶精度的来源（局部误差 O(h²)，整体误差 O(h)）。
         </p>
       </section>
 

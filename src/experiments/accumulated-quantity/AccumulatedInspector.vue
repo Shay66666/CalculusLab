@@ -233,7 +233,7 @@ const recordHeaders = computed(() => [
           <p v-else class="ins__dim">这个预设没有提供解析原函数，只显示数值结果。</p>
           <p class="ins__dim ins__dim--tight">
             解析一侧是手推的原函数，数值一侧直接对变化率函数做自适应 Simpson 积分 ——
-            两条路径不共享任何一步计算。数值误差来自截断与舍入，界面上给的是**估计**，不是严格误差界。
+            两条路径不共享任何一步计算。数值误差来自截断与舍入，界面上给的是<b>估计</b>，不是严格误差界。
           </p>
         </div>
       </CollapseSection>

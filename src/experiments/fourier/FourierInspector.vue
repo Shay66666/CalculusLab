@@ -38,7 +38,7 @@ const num = (v) => (v === null || v === undefined ? '—' : fmt(v, 6))
         <h3 class="sec__h">部分和公式</h3>
         <figure class="tex"><MathTex :tex="preset.tex" display /></figure>
         <p class="dim dim--tight">
-          方波只含**奇次**谐波（sin x, sin 3x, sin 5x …），系数按 1/(2k+1) 衰减。
+          方波只含<b>奇次</b>谐波（sin x, sin 3x, sin 5x …），系数按 1/(2k+1) 衰减。
         </p>
       </section>
 
@@ -136,9 +136,9 @@ const num = (v) => (v === null || v === undefined ? '—' : fmt(v, 6))
         </div>
         <p class="dim dim--tight">
           <template v-if="preset.kind === 'sawtooth'">
-            锯齿波的峰值随 N 增大而**上升**：N = 5 时 1.008、N = 60 时 1.163、N = 200 时 1.174。
+            锯齿波的峰值随 N 增大而<b>上升</b>：N = 5 时 1.008、N = 60 时 1.163、N = 200 时 1.174。
             它同样不会收敛到 1（吉布斯现象），但比方波慢得多 —— 因为锯齿波的系数按 1/k 衰减，
-            比方波的 1/(2k+1) 收得更慢。这里**不**套用方波的 1.17898。
+            比方波的 1/(2k+1) 收得更慢。这里<b>不</b>套用方波的 1.17898。
           </template>
           <template v-else>
             方波理论极限：峰值 ≈ 1.17898，超调 ≈ 0.17898。两种基准都对，但必须说清是哪一个 ——
@@ -151,12 +151,12 @@ const num = (v) => (v === null || v === undefined ? '—' : fmt(v, 6))
             把 N 拖大：峰值一路上升，N = 200 时约 1.174，仍明显高于 1。超调不会消失。
           </template>
           <template v-else>
-            把 N 从 1 拖到 60：峰值先降到 1.179 左右，然后**不再下降**。尖峰的位置会往跳变点靠，
+            把 N 从 1 拖到 60：峰值先降到 1.179 左右，然后<b>不再下降</b>。尖峰的位置会往跳变点靠，
             但高度不变 —— 这就是吉布斯现象不会随项数消失的意思。
           </template>
         </p>
         <p class="dim dim--tight">
-          上表的峰值是**数值采样**得到的（12001 点），只作观察，不代替 theory 里的解析结论。
+          上表的峰值是<b>数值采样</b>得到的（12001 点），只作观察，不代替 theory 里的解析结论。
         </p>
       </section>
 

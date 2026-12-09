@@ -194,7 +194,7 @@ const domainText = computed(() => {
         <p class="dim dim--tight">拖动 y₀ 看解曲线怎么变：曲线一定经过 (x₀, y₀)。</p>
         <div v-if="poles.length" class="warn">
           当前初值下解在有限时刻爆掉：x ≈ {{ fmt(poles[0].x, 4) }}。
-          越界的那一支**不画** —— 它不是同一个解。
+          越界的那一支<b>不画</b> —— 它不是同一个解。
         </div>
       </section>
 
