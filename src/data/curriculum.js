@@ -298,10 +298,10 @@ export const chapters = [
       },
       {
         slug: 'optimization-model',
-        title: '最优化建模：成本、面积与体积',
-        status: 'planned',
+        title: '最优化建模：从实际问题到最优解',
+        status: 'ready',
         phase: 'v0.4.1',
-        summary: '从实际问题列目标函数，求导找极值，并检验端点与可行域边界。',
+        summary: '把现实翻成目标函数与约束，用导数找候选、比较候选、验证最优解。',
         focus: ['目标函数', '极值判别', '约束条件']
       },
       {

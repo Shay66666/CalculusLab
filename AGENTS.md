@@ -53,7 +53,7 @@ src/experiments/<name>/
 - 用户状态用 `localStorage` 存档，**必须带版本号**（当前 `v: 1`）。
   读档时版本不符就当作没有存档，不做「尽力迁移」。
   现有键名：`calculus-lab:function-plotter:v1`、`:riemann:v1`、`:accumulation:v1`、
-  `:derivative:v1`、`:kinematics:v1`。
+  `:derivative:v1`、`:kinematics:v1`、`:optimization:v1`。
 - 存档只存**可序列化的标识与数值**。函数（如 `exactDf`、`fn`）**不进存档**，
   通过 `presetById(saved.preset)` 重新取回。
 - 有「批量设置状态」的操作（切换预设、恢复默认）时，用 `suppressSave` 抑制中间写入，
@@ -213,6 +213,52 @@ const v = call(vFn, t)                              // 物理量用原始值
 - `verifyClosure(t*)` 不给数值导数，返回「该时刻是分段点，导数不存在」——
   数值差分在这里会给出左右混合的假数字（实测 6.7e-5，而解析值是「不存在」）。
 
+### 2.13 坐标只有一个所有权
+
+数学坐标归数学层，像素坐标归渲染层。**绝不允许把像素值送回 `sy.to()`。**
+
+```js
+// ✗ 错的：top − 6 是像素，却被当成函数值
+toPolylines(xs, ys, sx, sy, top - 6, top + panelH + 6)
+// ✓ 对的：裁剪范围是数学坐标（该面板的 y 轴范围）
+toPolylines(xs, ys, sx, sy, lo, hi)
+// 真正的「只画在面板里」交给 SVG clipPath，它不改任何坐标
+```
+
+反例（v0.4.1 修掉的真 bug）：`buildTripleGeometry` 把 `top − 6` 当函数值传进去，
+于是位置曲线起点被抬高、速度与加速度曲线整体飞出画板 —— 实测加速度面板首点偏了 **22325 像素**。
+因为曲线仍然光滑，肉眼几乎看不出来，是逐点断言 `py === sy.to(真实值)` 才抓到的。
+
+### 2.14 「该点没有定义」≠「不可积」
+
+分段点处 `a(t*)` 不存在，但它在积分里只贡献零测度，所以 `∫a dt` 依然有意义。
+
+**正确做法**：积分内部用**单侧延拓**（`rightFn` / `leftFn`），只在积分里生效。
+`stateAt(t*)` 读到的仍然是原函数，那里照样报「不存在」。
+
+同时要把**位置可导性**与**速度可导性**分开：
+制动模型 `t*` 处 `s′(t*) = 0`（位置可导，左导数 = 右导数 = 0），
+而 `v′(t*)` 不存在（左 −b、右 0）。用中心差商去验证 s′ 会得到 O(h) 的假偏差（实测 6.7e-5），
+必须改用**左右不对称差商**再取平均。
+
+### 2.15 数值方法的每一种失败都要有自己的出口
+
+不要把它们混成一个 `null`：
+
+| 状态 | 含义 | 该怎么处理 |
+| --- | --- | --- |
+| `failed` | 函数在区间内取值不可用 | 如实报失败，不给数 |
+| `exhausted` | 深度 / 预算用尽未收敛 | `ok: false` + 「只是近似」 |
+| `uncertain` | 两套独立策略互不一致（混叠、奇点） | 拒绝给数，说明原因 |
+| `coarse` | 收敛但精度只到 `coarse` 级 | 给数 + 标注精度 |
+| `singular` | 该点某个量不存在 | 其他量照常给值 |
+
+高频函数的混叠必须**交叉验证**：`1 + cos(3200πt)` 在 `[0,1]` 上端点与中点同相位，
+单一自适应 Simpson 会得到 `delta = 0` 并「收敛」到 2（正确值 1）。
+必须用**两套不同密度的等距采样**再算一遍，互不一致时采用细采样一侧；
+连细采样自己都不稳定时返回 `uncertain`。
+
+
 ---
 
 ## 三、教学设计规范
@@ -279,6 +325,41 @@ const v = call(vFn, t)                              // 物理量用原始值
   多一个零点或少一个区间都算错。
 - `analytic: false` 的预设，界面上不能出现「解析值」三个字。
 
+### 3.6 最优化预设与案例必须包含
+
+```js
+// 建模案例
+{
+  id, name, short, tag, symbol, sense,   // sense ∈ 'max' | 'min'
+  varSymbol, varUnit, varLabel,          // 自变量
+  paramSchema,                           // 参数（含单位）
+  f, fTex, df, dfTex,                    // 目标函数与手推导数
+  domainOf, excludedOf, degenerateOf,    // 可行域、排除点、退化判断
+  analyticOf,                            // 手推最优解（含公式与推导步骤）
+  background, assumptions, variables,    // 实际问题 / 假设 / 变量与单位
+  constraintTex, constraintText,         // 约束条件
+  derivation, evaluation, tasks          // 求导分析 / 模型评价 / 探究任务
+}
+
+// 极值预设
+{
+  id, name, tag, f, fTex, dfTex, d2Tex,
+  analyticDf, analyticD2,                // 手推导数（用于与数值对照）
+  knownCritical,                         // 手推临界点（含不可导点），用于校验搜索
+  domain, sense, goal, points, background, task,
+  expect                                 // 可被测试断言的期望值
+}
+```
+
+### 3.7 最优化的四条红线
+
+1. **驻点不一定是极值。** 分类必须看 `f′` 是否变号，不能只看 `f′(x₀) = 0`。
+2. **`f″ = 0` 不能判定「没有极值」。** 二阶判据只有两个充分条件，
+   失效时必须回退到一阶判据，并在界面上写明「判据失效」。
+3. **候选集合必须包含端点。** 单调函数的最值就在端点，只找驻点会一无所获。
+4. **数值采样不是证明。** 所有临界点都标为「数值候选」；采样不足时返回 `reliable: false`
+   并说明「可能漏掉」，**不宣称找到全部极值**。
+
 ---
 
 ## 四、代码与测试规范
@@ -301,7 +382,8 @@ const v = call(vFn, t)                              // 物理量用原始值
 npm test          # node --test tests/*.test.mjs
 npm run build     # vite build
 node scripts/verify-derivative.mjs   # Playwright 浏览器实测（需要 preview 服务）
-node scripts/verify-kinematics.mjs   # 同上，运动学实验的 16 组断言
+node scripts/verify-kinematics.mjs   # 同上，运动学实验的 22 组断言
+node scripts/verify-optimization.mjs # 同上，最优化实验的 19 组断言
 ```
 
 三者缺一不可：单元测试证明数学对，构建证明能打包，浏览器实测证明**装到页面上也对**。
@@ -362,3 +444,7 @@ node scripts/verify-kinematics.mjs   # 同上，运动学实验的 16 组断言
 13. 把位移与累计路程合并成一个数，或让路程出现下降。
 14. 宣称误差随步长「必然单调」或「必然先降后升」。
 15. 用单个采样点判断 `v = 0` 属于「瞬时静止」「折返」还是「持续静止」。
+16. 把像素坐标当作数学值传给坐标映射函数（`sy.to(像素值)`）。
+17. 因为某个量在该点不存在，就把它的积分也判为不存在。
+18. 把驻点直接当成极值点，或用 `f″ = 0` 推出「没有极值」。
+19. 宣称数值优化找到了任意函数的全部极值。

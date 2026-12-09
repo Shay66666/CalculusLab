@@ -32,6 +32,11 @@ const experimentModules = {
     loader: () => import('./kinematics/KinematicsLab.vue'),
     delay: 120,
     timeout: 20000
+  }),
+  'optimization-model': defineAsyncComponent({
+    loader: () => import('./optimization/OptimizationLab.vue'),
+    delay: 120,
+    timeout: 20000
   })
 }
 
