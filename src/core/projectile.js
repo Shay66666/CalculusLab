@@ -276,9 +276,30 @@ export function createProjectile(spec = {}) {
    * 而且本项目的规矩是「数值一侧不读解析结果」。
    */
   function pathLength(t, opts = {}) {
-    const tEnd = Math.min(Math.max(0, isNum(t) ? t : 0), flightTime)
-    if (tEnd <= 0) return { ok: true, value: 0, evals: 0, note: '' }
-    const n = Math.max(2, Number(opts.count ?? 2000))
+    // 采样数必须显式合法：v0.4.4 里 `count: NaN` 会让 n 变成 NaN，
+    // 循环一次也不进、sum 保持 0，然后返回 ok:true / value:0 / evals:NaN ——
+    // 一个看起来成功的假结果。
+    if (opts.count !== undefined && opts.count !== null) {
+      const raw = Number(opts.count)
+      if (!Number.isFinite(raw) || raw < 2) {
+        return {
+          ok: false,
+          value: null,
+          evals: null,
+          note: `采样数必须是不小于 2 的有限数（收到 ${String(opts.count)}），拒绝计算。`
+        }
+      }
+    }
+    const tEndRaw = isNum(t) ? t : NaN
+    if (!isNum(tEndRaw)) {
+      return { ok: false, value: null, evals: null, note: '时间必须是有限数。' }
+    }
+    if (tEndRaw < 0) {
+      return { ok: false, value: null, evals: null, note: 't < 0 超出模型时间域。' }
+    }
+    const tEnd = Math.min(tEndRaw, flightTime)
+    if (tEnd <= 0) return { ok: true, value: 0, evals: 0, note: '起点处路程为 0。' }
+    const n = Math.max(2, Math.floor(Number(opts.count ?? 2000)))
     const h = tEnd / n
     // 复合 Simpson
     let sum = 0
@@ -380,11 +401,41 @@ export function trajectoryY(sol, x) {
  *  - vx = 0 且 vy ≠ 0：**垂直切线**（斜率不存在，不是无穷大）；
  *  - vx = 0 且 vy = 0：速度为零，**切线斜率无法定义**。
  */
-export function slopeAt(sol, t) {
+export function slopeAt(sol, t, opts = {}) {
   if (!sol || !sol.ok || !isNum(t)) {
     return { ok: false, kind: 'undefined', slope: null, note: '参数无效。' }
   }
-  const tEff = Math.min(t, sol.flightTime)
+
+  // ---- 时间域与落地语义（v0.5.0 修正）----
+  //
+  // v0.4.4 的错误：`slopeAt(sol, -1)` 照样返回一个正常斜率（把 t 钳到 0），
+  // 而 `stateAt(-1)` 已经报 out-of-range；落地之后也仍返回落地前斜率。
+  // 两套语义打架。
+  //
+  // 现在：
+  //  - t < 0 ⇒ 越界，不给斜率；
+  //  - t 严格大于落地时刻 ⇒ 模型已结束（物体不再运动），切线不存在；
+  //  - 恰好落地（t = T，或 opts.landingSide === 'before'）⇒ 可以给出**落地前**
+  //    的瞬时斜率，但必须标成 landing，与「飞行中」明确区分。
+  const T = sol.flightTime
+  const eps = 1e-9 * Math.max(1, Math.abs(T))
+  if (t < -eps) {
+    return { ok: false, kind: 'out-of-range', slope: null, note: `t < 0 超出模型时间域（模型从 t = 0 开始）。` }
+  }
+  if (T <= 0) {
+    return { ok: false, kind: 'degenerate', slope: null, note: '飞行时间为 0，没有运动的轨迹与切线。' }
+  }
+  const atLanding = Math.abs(t - T) <= eps
+  const afterLanding = t > T + eps
+  if (afterLanding && opts.landingSide !== 'before') {
+    return {
+      ok: false,
+      kind: 'landed',
+      slope: null,
+      note: '物体已落地，自由运动模型结束：落地之后没有轨迹，也就没有切线斜率。'
+    }
+  }
+  const tEff = Math.min(t, T)
   const vy = sol.vy0 - sol.g * tEff
   const vx = sol.vx
   if (vx === 0 && vy === 0) {
@@ -403,7 +454,15 @@ export function slopeAt(sol, t) {
       note: '水平速度为 0：轨迹切线是**垂直的**，斜率不存在（不是无穷大）。'
     }
   }
-  return { ok: true, kind: 'finite', slope: vy / vx, note: '' }
+  return {
+    ok: true,
+    kind: atLanding || afterLanding ? 'landing' : 'finite',
+    slope: vy / vx,
+    note:
+      atLanding || afterLanding
+        ? '这是**落地前**的瞬时切线斜率，只在极限意义上描述轨迹末端的方向；落地之后模型已结束。'
+        : ''
+  }
 }
 
 /* ================================================================== */
@@ -436,13 +495,16 @@ export function optimalAngle(v0, h0, g) {
     return { ok: false, angleDeg: null, range: null, note: '参数无效：需要 v₀ ≥ 0、h₀ ≥ 0、g > 0。' }
   }
   if (V === 0) {
-    // 没有初速度：无论什么角度，射程都是 0（直接自由落体）
+    // 没有初速度：无论什么角度，射程都是 0（直接自由落体）。
+    // v0.4.4 返回 angleDeg: 0 —— 那个 0 会被界面显示成「最优角 0°」，
+    // 读起来像是一个结论。现在明确返回 null。
     return {
       ok: true,
-      angleDeg: 0,
+      angleDeg: null,
+      angleRad: null,
       range: 0,
       degenerate: true,
-      note: '初速度为 0：射程恒为 0，最优角度没有意义（任何角度都一样）。'
+      note: '初速度为 0：所有抛射角的射程都是 0，**不存在唯一最优角**。'
     }
   }
   const angleRad = Math.atan(V / Math.sqrt(V * V + 2 * G * H))
@@ -473,6 +535,20 @@ export function numericOptimalAngle(v0, h0, g, opts = {}) {
   if (!isNum(V) || V < 0 || !isNum(H) || H < 0 || !isNum(G) || G <= 0) {
     return { ok: false, angleDeg: null, range: null, note: '参数无效。' }
   }
+  // v0 = 0：所有角度的射程都是 0，不存在唯一最优角。
+  // v0.4.4 的错误：这种情况下仍返回一个具体角度（实测 3.5e-11°），
+  // 看起来像「算出了一个最优角」，其实是没有意义的数值噪声。
+  if (V === 0) {
+    return {
+      ok: true,
+      angleDeg: null,
+      range: 0,
+      scanned: 0,
+      degenerate: true,
+      note: '初速度为 0：所有抛射角的射程都是 0，**不存在唯一最优角**。'
+    }
+  }
+
   const n = Math.max(32, Number(opts.count ?? 900))
   const R = (a) => {
     const s = projectileSolution({ v0: V, angleDeg: a, h0: H, g: G })

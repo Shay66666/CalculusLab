@@ -1,6 +1,6 @@
 # 开发进度 · Calculus Lab
 
-> 版本 **v0.4.4** ｜ 最后更新：2026-12-09
+> 版本 **v0.5.0** ｜ 最后更新：2026-12-09
 
 ---
 
@@ -17,12 +17,13 @@
 | 第七阶段 | **相关变化率：两个量之间的传导** | ✅ v0.4.2 已完成 |
 | 第八阶段 | **累积量与总量：定积分的物理应用** | ✅ v0.4.3 已完成 |
 | 第九阶段 | **二维抛体运动与微积分建模** | ✅ v0.4.4 已完成 |
-| 第十阶段 | 原函数与导函数联动、中值定理 | ⬜ 未开始 |
+| 第十阶段 | **数列极限 ε-N、左右极限与极限存在性** | ✅ v0.5.0 已完成 |
+| 第十一阶段 | 原函数与导函数联动、中值定理 | ⬜ 未开始 |
 | 第七阶段 | 定积分的几何应用 / 旋转体体积 | ⬜ 未开始 |
 | 第八阶段 | 函数与极限（其余 4 个实验） | ⬜ 未开始 |
 | 第九阶段 | 多元微积分 / 级数 / 微分方程（7 个实验） | ⬜ 未开始 |
 
-课程地图共 **9 章 30 个实验**，当前 **9 / 30 已上线**（30%）。
+课程地图共 **9 章 30 个实验**，当前 **11 / 30 已上线**（37%）。
 未上线的 21 个实验在导航中保留入口并标注「待开发」，点击后进入统一的计划页，说明该实验将覆盖的知识点 —— 没有内容就不做成可点的假控件。
 
 **版本轨迹**
@@ -36,6 +37,7 @@
 | v0.2.1 | **新增变上限积分与微积分基本定理实验**：累积积分内核 `src/core/accumulation.js`、双画板横轴联动、可拖上限、差商/中心差分独立检验、h 误差扫描、8 组预设（含 `sign(x)` 反例）；内核用例 100 → **132** |
 | v0.3.0 | **新增导数与微分实验**：导数内核 `src/core/differentiation.js`（Ridders 自适应差分、左右导数、可导性五分类、导函数断开、符号求导独立验证）、上下双画板 f / f′ 联动、微分与局部线性近似、误差随 Δx 变化图、12 组预设（含 `\|x\|`、`∛x`、`x²sin(1/x)`）；内核用例 132 → **199** |
 | v0.3.1 | **导数内核与教学内容专项修复**：删除全部绝对大小阈值，改跨尺度趋势判定；修复 `sin(1000x)` 收敛到 273、`log x`@1e-5 误判垂直切线、`tanh(1e6x)` 误判跳跃、`x+Δx===x` 返回假 0、`x²sin(1/x)` 补定义后 f′(0) 报 0.0025；误差分析不再为不可导点编造参照值；预设身份与切点分离；新增 `AGENTS.md` 与 `docs/ROADMAP.md`；内核用例 199 → **240** |
+| v0.5.0 | **抛体/累积量边界修复 + 新增两个极限实验**：修 slopeAt 时间域与落地语义、pathLength 非法采样数、v0=0 假最优角、有限采样冒充常数；新增 `sequenceLimit.js`（严格 N 与数值候选分开）与 `functionLimit.js`（五种极限状态 + ε-δ 反例检索）；内核用例 501 → **556** |
 | v0.4.4 | **累积量修复 + 新增二维抛体运动实验**：修水箱越界累计、sample 失败传播、反向积分方向定义、积分混叠、影子时间域；新增 `src/core/projectile.js`（等比例轨迹 / 三种切线情形 / 最优角双路验证）+ 8 组预设；内核用例 458 → **501** |
 | v0.4.3 | **相关变化率边界修复 + 新增累积量与总量实验**：修 analytic 忽略 t、圆锥空箱 dVdt 置 0、边界点导数混淆、参数约束缺失、页面布局挤压；新增 `src/core/accumulatedQuantity.js`（统一模型 + 四个量 + 五个案例）；内核用例 410 → **458** |
 | v0.4.2 | **调整长期测试策略 + 最优化小范围修复 + 新增相关变化率实验**：改为增量测试（只跑本次相关测试，集中验收后置）；修最优化六处（不可导点不展示伪导数、分类前验证定义域、候选校验可行域、数学/绘图容差分离、非有限结果返回无效、二阶判据文案）；新增 `src/core/relatedRates.js`（圆柱/圆锥注水、路灯影子、溶液稀释四个模型）+ 三图联动 + 解析与独立数值差分对照；内核用例 359 → **400** |
@@ -969,12 +971,77 @@ A(u) = A₀ + ∫_{u₀}^{u} q(s) ds
 
 ---
 
-## 六、待开发清单
+## 五之七、第十阶段（v0.5.0）：两个极限实验
+
+基线 `a451d0c`（v0.4.4）。开发重心从此转回大学微积分教材的基础知识体系。
+
+### 10-1 上一版边界修复
+
+| # | 现象 | 修复 |
+| --- | --- | --- |
+| 1 | `slopeAt(sol, −1)` 仍返回正常斜率，而 `stateAt(−1)` 报越界 | 加时间域判定：t < 0 ⇒ `out-of-range`；落地之后 ⇒ `landed`；**恰好落地**才给「落地前」斜率并标 `landing` |
+| 2 | 落地后 `slopeAt` 仍返回落地前斜率 | 同上，`landed` 状态不给斜率 |
+| 3 | `pathLength(1, {count: NaN})` 返回 `ok:true, value:0, evals:NaN` | 采样数非有限或 < 2 时**拒绝**；t 非法同样拒绝 |
+| 4 | `numericOptimalAngle(0, 10, 9.8)` 返回 3.5e−11° | v₀ = 0 时返回 `angleDeg: null` + `degenerate`，明确说「不存在唯一最优角」 |
+| 5 | 常数快路径用 7 个采样点判定「函数是常数」 | 只认**显式声明**（`constValue` 或 `f.isConstant`）；一般函数走完整求积 |
+
+第 5 条的背景：`q(x) = max(0, 1 − 100|x − 0.4|)` 在 [0,1] 上真值是 0.01，
+7 个探针全落在支撑外，旧实现返回 0 并标注「精确值、误差 0」。
+
+### 10-2 两个极限实验的内核
+
+**`src/core/sequenceLimit.js`（约 480 行）**
+
+- `createSequence` / `createDivergent`：预设层
+- `strictN`：闭式公式 → `nFromThreshold`；或单调误差 → 二分
+- `scanN`：粗采样找命中区间，再**逐项**回头（不能二分，`ok(n)` 不正则）
+- `errorLessThan` + `EPS_TIE_TOL`：处理浮点相切
+- `verifyN`：有限检查，`proof` 恒为 false
+- `sampleSequence`：对数抽样，大 N 不炸画布
+- `buildENGeometry`：ε 带 / 尾部 / N 竖线的纯几何
+
+**`src/core/functionLimit.js`（约 570 行）**
+
+- `estimateOneSided`：五级判据（undefined / infinite / finite / oscillate / unknown）
+- `combineSides`：双侧综合，区分「左右不等」「单侧」「双侧无穷」
+- `findCounterexamples`：去心邻域抽样，**不在定义域的点不算反例**
+- `buildLimitGeometry`：曲线断段、ε 带、去心 δ 带
+- 10 条预设，每条带 `goal` / `deltaTex` / `deltaProofed`
+
+### 10-3 三个关键判断
+
+1. **相切必须按「不满足」处理。** `1/(n+1)` 在 n = 9 时数学上等于 0.1，
+   浮点算出 0.09999999999999998 —— 直接比 `<` 会得出错误结论。
+2. **数值极限的判据要用「收缩律」而不是「绝对差」。** 最初用「尾部最大差 < 相对容差」，
+   `x²` 在 1 附近（相邻差 ∝ 2h）刚好卡在边界被判成振荡。改成对 `ln|Δf|` 做线性拟合
+   （斜率 < −0.15 且 R² > 0.9），`x²`（p=1）、`√x`（p=1/2）、`sin x/x`（p=2）同一个判据全通过，
+   而 `sign(x)`（差恒为 2）与 `sin(1/x)`（差乱跳）都通不过。
+3. **δ 必须留余量。** `√(1+ε) − 1` 恰好让右端点处 `|x²−1| = ε`，严格不等号不成立。
+   所以解析 δ 取 0.99 倍 —— 这是一个「能用」的 δ，而不是「刚好卡边界」的。
+
+### 10-4 本阶段实测数据
+
+| 项目 | 结果 |
+| --- | --- |
+| `1/n`、ε=0.1 | 严格 N = 10，扫描 N = 10；N=10 无例外，N=9 抓到 n=10 |
+| `1/√n`、ε=0.1 / 0.01 | N = 100 / 10000 |
+| `n/(n+1)`、ε=0.1 | N = 9（n=9 处相切，不算满足） |
+| `0.8ⁿ`、ε=0.001 | N = 30（n=31 时 0.8³¹ = 0.00099 首次 < 0.001） |
+| `x²` @1 | 解析 1，数值 1.0000038（3.8e−6） |
+| `sin x/x` @0 | 解析 1，数值 1.0000000；f(0) 无定义 |
+| `(x²−1)/(x−1)` @1 | 解析 2，数值 2.0000000 |
+| `√x` @0 | 只有右极限 0（数值 −4.9e−17） |
+| `sin(1/x)` @0 | 两侧均判 oscillate，不给值 |
+| 本次运行测试 | **136 / 136 通过**（数列 23 + 函数极限 25 + 抛体 40 + 累积量 48） |
+| 生产构建 | 成功 |
+| 浏览器实测 | `verify-sequence-limit.mjs` **33 组** + `verify-function-limit.mjs` **40 组**全通过，0 console error |
+
+---\n\n## 六、待开发清单
 
 | 章节 | 实验 | 状态 |
 | --- | --- | --- |
-| 01 函数与极限 | 数列极限的 ε-N 演示 | 待开发 |
-| 01 函数与极限 | 左右极限与极限存在性 | 待开发 |
+| 01 函数与极限 | 数列极限的 ε-N 演示 | ✅ v0.5.0 |
+| 01 函数与极限 | 左右极限与极限存在性 | ✅ v0.5.0 |
 | 01 函数与极限 | 无穷小的阶与等价替换 | 待开发 |
 | 01 函数与极限 | 连续性与间断点分类 | 待开发 |
 | 02 导数与微分 | 切线斜率与导数定义（割线趋近切线 / 左右导数 / 导函数 / 微分） | ✅ v0.3.0 |
@@ -1009,20 +1076,21 @@ A(u) = A₀ + ∫_{u₀}^{u} q(s) ds
 **v0.4.2 起改为增量测试**，本次只跑本次新增与受影响的文件：
 
 ```
-node --test tests/projectile.test.mjs tests/accumulatedQuantity.test.mjs tests/relatedRates.test.mjs
-# tests 132
-# pass 132
+node --test tests/sequenceLimit.test.mjs tests/functionLimit.test.mjs \
+          tests/projectile.test.mjs tests/accumulatedQuantity.test.mjs
+# tests 136
+# pass 136
 # fail 0
 ```
 
 | 项 | 数量 |
 | --- | --- |
-| 累计测试（`tests/` 全部） | **501** |
-| 本次运行 | **132**（抛体 35 + 累积量 46 + 相关变化率 51） |
-| 通过 | **132** |
-| 未运行 | **369** |
+| 累计测试（`tests/` 全部） | **556** |
+| 本次运行 | **136**（数列 23 + 函数极限 25 + 抛体 40 + 累积量 48） |
+| 通过 | **136** |
+| 未运行 | **420** |
 
-未运行的 369 条属于 `core` / `integration` / `accumulation` / `differentiation` / `kinematics` / `optimization` 六个文件，
+未运行的 420 条属于 `core` / `integration` / `accumulation` / `differentiation` / `kinematics` / `optimization` / `relatedRates` 七个文件，
 本次未改动它们的内核，按新策略不跑。集中验收时一并跑全。
 
 v0.4.1 及之前的版本记录（全量运行）：
@@ -1045,8 +1113,8 @@ v0.4.1 及之前的版本记录（全量运行）：
 | `tests/kinematics.test.mjs` | 63 | v0.4.0 新增 43 条；v0.4.1 追加 20 条修复回归 |
 | `tests/optimization.test.mjs` | 54 | v0.4.1 新增 44 条；v0.4.2 追加 10 条修复回归 |
 | `tests/relatedRates.test.mjs` | 51 | v0.4.2 新增 41 条；v0.4.3 追加 8 条边界回归；v0.4.4 追加 2 条时间域回归 |
-| `tests/accumulatedQuantity.test.mjs` | 46 | v0.4.3 新增 40 条；v0.4.4 追加 6 条修复回归 |
-| `tests/projectile.test.mjs` | 35 | v0.4.4 新增 35 条 |
+| `tests/accumulatedQuantity.test.mjs` | 48 | v0.4.3 新增 40 条；v0.4.4 追加 6 条；v0.5.0 追加 2 条 |
+| `tests/projectile.test.mjs` | 40 | v0.4.4 新增 35 条；v0.5.0 追加 5 条边界回归 |\n| `tests/sequenceLimit.test.mjs` | 23 | v0.5.0 新增 23 条 |\n| `tests/functionLimit.test.mjs` | 25 | v0.5.0 新增 25 条 |
 
 v0.1.0 为 29 条，v0.1.1 增加到 45 条（新增 16 条，其中 2 条是原有断言随 `domain` 结构变化而更新）。
 v0.2.0 增加到 82 条，v0.2.0-patch.1 增加到 100 条，v0.2.1 增加到 132 条，v0.3.0 增加到 199 条，
@@ -1705,6 +1773,43 @@ Vite 已把它提取为公共 chunk `integration-*.js`（22.23 kB），不再重
 
 ---
 
+### v0.5.0 边界修复与两个极限实验（#173–#188）
+
+前 5 条是上一版遗留的边界问题，后 11 条是两个极限实验开发中踩的坑。
+这一版的共同教训：**「没发现反例」与「证明了」之间隔着一整个数学证明。**
+
+| # | 现象 | 根因 | 修复 |
+| --- | --- | --- | --- |
+| 173 | `slopeAt(sol, −1)` 返回正常斜率，而 `stateAt(−1)` 报越界 | 只把 t 钳到 [0, T]，没做时间域判定 | t < 0 ⇒ `out-of-range`；t > T ⇒ `landed`；恰好落地才给「落地前」斜率并标 `landing` |
+| 174 | 落地后 `slopeAt` 仍返回落地前斜率 | 同上 | `landed` 状态不给斜率 |
+| 175 | `pathLength(1, {count: NaN})` 返回 `ok:true, value:0, evals:NaN` | `Number(opts.count ?? 2000)` 得到 NaN，循环一次不进 | 显式校验：非有限或 < 2 直接拒绝；t 非法同样拒绝 |
+| 176 | `numericOptimalAngle(0, 10, 9.8)` 返回 3.5e−11° | 没有 v₀ = 0 的专门分支 | 返回 `angleDeg: null` + `degenerate`；解析侧同样改 null |
+| 177 | 窄峰函数 `max(0, 1−100\|x−0.4\|)` 积分为 0 并标「精确值」 | 常数快路径用 7 个采样点就判「函数恒定」 | 只认显式声明（`constValue` / `f.isConstant`） |
+| 178 | 收窄密常数路径后窄峰返回 `uncertain` | 自适应 Simpson 首层三点全为 0，直接「收敛」到 0 | 加入「窄结构探测」（避开端点的密集扫描）；有窄结构且两种方法互相矛盾时**不给数** |
+| 179 | 分段函数 `[4,8]` 段积分为负 | 段右端点 `q(8) = −2`（下一段起点）污染 Simpson | 已知分段点处改用**左极限取值** |
+| 180 | 等比数列解析 N 与扫描 N 差 1 | 阈值 → N 的换算用了 `ceil` 而不是「最小整数使 θ < N+1」 | 统一 `nFromThreshold`：`⌈θ⌉−1`，θ 为整数时取 `floor(θ)` |
+| 181 | `n/(n+1)` 在 ε=0.1 时误判 n=9 满足 | 浮点 `\|9/10−1\| = 0.09999999999999998 < 0.1` | `EPS_TIE_TOL = 1e-12` 相切带，落在带内按「等于 ε」 |
+| 182 | `scanN` 返回 N−1 | 粗采样跳过首个命中项，回退区间起点算错 | 在 `(prevHit, hit]` 里**逐项**找第一个（不用二分，`ok(n)` 不正则） |
+| 183 | 数值极限把 `x²` 在 1 附近判成「振荡」 | 「尾部最大差 < 相对容差」的判据太死板 | 改为对 `ln\|Δf\|` 做线性拟合（斜率 < −0.15 且 R² > 0.9），三种收敛速度共用 |
+| 184 | `√x` 的负半轴采样被记成反例 | 不在定义域的点被当成「不满足」 | 单独计数，不计入反例 |
+| 185 | `redefined` 的 δ 原样返回 ε 而非 0.99ε | `...spec` 展开后覆盖了同名方法 `deltaFor` | 先取 `rawDeltaFor` 再定义方法 |
+| 186 | `√(1+ε)−1` 这个 δ 被数值检索判为「有反例」 | 它恰好在边界上，严格不等号不成立 | 解析 δ 一律乘 0.99（留余量），并在文案里写明这是「恰好阈值」 |
+| 187 | 数列图的 y 轴标签被裁掉一半 | `padLeft = 44` 不够 | 加大到 56；函数极限图同样 |
+| 188 | 尾部区域 / N 竖线没渲染 | prop 名 `:n` 与 HTML 单字母属性冲突；`:l` 同理 | 改用 `nThreshold` / `limitValue` 这类不会歧义的名字 |
+
+**这一版最重要的四条方法论**：
+
+1. **阈值 → N 的换算必须盯住「n > N」这半个不等号。** 条件形如 `n > θ` 时，最小 N 是 `⌈θ⌉ − 1`；
+   θ 恰好是整数时取 `floor(θ)`。搞错一位，整个 ε-N 演示就是错的。
+2. **浮点相切要显式处理。** 数学上 `0.1 < 0.1` 为假，浮点上 `0.09999999999999998 < 0.1` 为真。
+   不设相切带，边界情形会系统性错判。
+3. **数值收敛的判据看「收缩律」，不看「绝对差」。** 绝对差与函数曲率、步长都有关，
+   换一个函数就要重调容差；收缩律（对数斜率 + R²）是尺度无关的。
+4. **「没发现反例」永远不等于证明。** 界面上这两个词必须严格区分，
+   接口里也不给「已验证」这种字段 —— 让人无法误用。
+
+---
+
 ## 九、已知问题与后续优化
 
 1. **数值结论不是符号推导** —— 定义域、零点、极值、间断点都是当前视窗内的数值估计，
@@ -1838,6 +1943,71 @@ Vite 已把它提取为公共 chunk `integration-*.js`（22.23 kB），不再重
 49. **落地即停** —— 不处理反弹与滚动。
 50. **等比例代价** —— 极端参数（很高的竖直上抛）会浪费画布宽度。
 51. **轨迹方程仅 vx ≠ 0** —— 竖直上抛时轨迹是竖直线。
+
+两个极限实验（v0.5.0）的边界：
+
+52. **严格 N 只在能证明时给出** —— 单调误差用二分；其余情形只给数值候选，界面不说「最小」。
+53. **有限检查不构成证明** —— `verifyN` / `findCounterexamples` 能发现反例，但「没发现」不等于「成立」。
+54. **相切按不满足处理** —— 差落在 1e-12 相对容差内视为等于 ε。
+55. **数值极限是估计** —— 有限极限靠收缩律 + Richardson 外推，无穷靠「|f| 单调无界」。
+56. **自定义数列暂不支持** —— 只有九条预设；开放 `n` 表达式需要扩展解析器变量白名单。
+57. **大 N 只画视窗内的项** —— 超过 60 项按对数抽样，界面显示可见范围。
+58. **ε-δ 反例检索是抽样** —— 400 个点，存在比采样间隔更窄的违例区间时可能漏掉。
+
+---
+
+## 修改文件清单 · v0.5.0
+
+基线 `a451d0c`（v0.4.4）。两段：上一版边界修复、两个极限实验。
+
+### 第一段：边界修复（2 个内核 + 2 个视图 + 2 个测试文件）
+
+| 文件 | 改动 | 规模 |
+| --- | --- | --- |
+| `src/core/projectile.js` | `slopeAt` 加时间域 / 落地 / landing 语义；`pathLength` 校验采样数与 t；`optimalAngle` / `numericOptimalAngle` 在 v₀ = 0 时返回 null | 525 → 590 行 |
+| `src/core/accumulatedQuantity.js` | 常数快路径收窄到「显式声明」；新增窄结构探测与三方一致性判定；分段左极限取值 | 790 → 900 行 |
+| `src/experiments/projectile/ProjectileInspector.vue` | 最优角为 null 时显示「不存在唯一最优角」，按钮禁用 | +4 行 |
+| `tests/projectile.test.mjs` | 追加抛体-36…40（5 条） | 35 → 40 |
+| `tests/accumulatedQuantity.test.mjs` | 追加累积-47/48（2 条），改写累积-46 | 46 → 48 |
+
+### 第二段：两个极限实验（新增 12 个文件）
+
+| 文件 | 规模 | 说明 |
+| --- | --- | --- |
+| `src/core/sequenceLimit.js` | ~480 行 | 预设 / 严格 N / 数值扫描 / ε-N 几何 |
+| `src/core/functionLimit.js` | ~600 行 | 左右估计 / 状态分类 / ε-δ 反例检索 / 极限几何 |
+| `src/graphics/limitsPainter.js` | ~50 行 | niceTicks 与数字格式化 |
+| `src/experiments/sequence-limit/SequenceLimitLab.vue` | ~250 行 | 舞台 |
+| `src/experiments/sequence-limit/SequencePlot.vue` | ~250 行 | ε-N 主图 |
+| `src/experiments/sequence-limit/SequenceInspector.vue` | ~490 行 | 右侧面板 |
+| `src/experiments/sequence-limit/useSequenceLimit.js` | ~320 行 | 控制器 |
+| `src/experiments/sequence-limit/theory.js` | ~230 行 | 五节 + 12 题 |
+| `src/experiments/one-sided-limit/FunctionLimitLab.vue` | ~240 行 | 舞台 |
+| `src/experiments/one-sided-limit/LimitPlot.vue` | ~340 行 | 主图 |
+| `src/experiments/one-sided-limit/LimitInspector.vue` | ~480 行 | 右侧面板 |
+| `src/experiments/one-sided-limit/useFunctionLimit.js` | ~300 行 | 控制器 |
+| `src/experiments/one-sided-limit/theory.js` | ~220 行 | 五节 + 12 题 |
+| `tests/sequenceLimit.test.mjs` | ~330 行 | 23 条用例 |
+| `tests/functionLimit.test.mjs` | ~380 行 | 25 条用例 |
+| `scripts/verify-sequence-limit.mjs` | ~230 行 | 33 组浏览器断言 |
+| `scripts/verify-function-limit.mjs` | ~270 行 | 40 组浏览器断言 |
+
+**改动（3 个）**
+
+| 文件 | 改动 |
+| --- | --- |
+| `src/experiments/registry.js` | 注册 `sequence-limit` 与 `one-sided-limit` |
+| `src/data/curriculum.js` | 两条改为 `ready`（11 / 30 上线） |
+| `package.json` | `version` → `0.5.0`；`test` 加入两个新测试文件 |
+
+**新增截图（6 张）**：`v0.5.0-seq.png`、`v0.5.0-seq-mobile.png`、`v0.5.0-lim-epsdelta.png`、
+`v0.5.0-lim-sign.png`、`v0.5.0-lim-inf.png`、`v0.5.0-lim-osc.png`。
+
+**未改动**：`src/core/` 下除 `projectile.js`、`accumulatedQuantity.js` 与两个新增文件外的全部模块、
+`src/graphics/` 下除新增文件外的模块、前九个实验的视图与预设（除一处四行的显示适配）、
+`src/components/**`、`src/composables/*`、`src/styles/*`、`src/router/index.js`、`vite.config.js`，
+以及 `tests/` 下的 `core` / `integration` / `accumulation` / `differentiation` /
+`kinematics` / `optimization` / `relatedRates` 七个文件（共 420 条用例）。
 
 ---
 

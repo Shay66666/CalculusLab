@@ -26,17 +26,17 @@ export const chapters = [
       {
         slug: 'sequence-limit',
         title: '数列极限的 ε-N 演示',
-        status: 'planned',
-        phase: '第二阶段',
-        summary: '给定 ε，自动求出对应的 N，并在数轴上动态标出。',
+        status: 'ready',
+        phase: 'v0.5.0',
+        summary: '给定 ε 找 N，区分解析的严格 N 与有限扫描的数值候选。',
         focus: ['ε-N 定义', '收敛速度']
       },
       {
         slug: 'one-sided-limit',
         title: '左右极限与极限存在性',
-        status: 'planned',
-        phase: '第二阶段',
-        summary: '左右两侧分别逼近，实时显示单侧极限是否一致。',
+        status: 'ready',
+        phase: 'v0.5.0',
+        summary: '左右分别逼近，并给出 ε-δ 的去心邻域判定与反例检索。',
         focus: ['单侧极限', '极限存在定理']
       },
       {

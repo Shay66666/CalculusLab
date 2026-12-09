@@ -61,6 +61,47 @@ function simpson(f, a, b) {
  * @param {Object} [opts]
  * @returns {{ok:boolean, value:number|null, status:string, error:number|null, evals:number, note:string}}
  */
+/**
+ * 探测被积函数在该区间内是否存在「窄结构」（窄峰、尖点、跳变）。
+ *
+ * 做法：取一组**非等距**的样点（无理数比例，避开 2 的幂次网格），
+ * 比较最大值与中位数的量级。若最大值比中位数大出几个量级，
+ * 说明函数在某个小区间上有显著起伏 —— 等距采样很可能漏掉它。
+ *
+ * 这是**启发式判据**，不是证明。它只用来在两种数值方法打架时决定「信谁」。
+ *
+ * @returns {boolean} true 表示发现了窄结构
+ */
+function probeLocalStructure(ev, lo, hi) {
+  const span = hi - lo
+  if (!(span > 0) || !Number.isFinite(span)) return false
+  const ratios = [0.1137, 0.2743, 0.3821, 0.4917, 0.5231, 0.6397, 0.7418, 0.8691, 0.9413]
+  const vals = []
+  for (const r of ratios) {
+    const v = ev(lo + span * r)
+    if (isNum(v)) vals.push(Math.abs(v))
+  }
+  // 关键在于**密集**扫描：窄峰的宽度可能只有区间长度的百分之几，
+  // 稀疏的点一定漏。这里用 129 个等距点（步长 span/128）整体扫一遍，
+  // 只要是宽度 ≥ span/128 的结构就能被看到。
+  // 扫描必须**避开端点**：端点上可能恰好是跳跃的另一侧（分段函数），
+  // 那不是「区间内的窄结构」，只是边界取值不同。
+  // 留出 1% 的边缘余量，只扫内部。
+  const scan = 128
+  const margin = span * 0.01
+  for (let i = 0; i <= scan; i += 1) {
+    const v = ev(lo + margin + ((span - 2 * margin) * i) / scan)
+    if (isNum(v)) vals.push(Math.abs(v))
+  }
+  if (vals.length < 5) return false
+  const sorted = vals.slice().sort((p, q2) => p - q2)
+  const median = sorted[Math.floor(sorted.length / 2)]
+  const max = sorted[sorted.length - 1]
+  // 最大值比中位数大 8 倍以上 ⇒ 存在显著的局部起伏
+  if (median === 0) return max > 1e-12
+  return max > 8 * median
+}
+
 export function integrate1D(f, a, b, opts = {}) {
   const tol = Math.max(Number(opts.tol ?? 1e-12), 0)
   const maxDepth = Math.max(4, Number(opts.maxDepth ?? 22))
@@ -167,57 +208,70 @@ export function integrate1D(f, a, b, opts = {}) {
   let status = r.saturated ? 'coarse' : 'ok'
   let note = r.saturated ? '细分到最大深度仍未达到目标精度，结果只是近似。' : ''
 
-  // 快路径：若两端的 5 个探针点（lo、1/4、1/2、3/4、hi）完全相等，
-  // 大概率是常数函数。再抽 3 个「非等距」的点确认，确认是常数就直接用 c·(hi−lo)。
-  // 这样恒零 / 常数函数只需十几次求值，不必跑完整的交叉验证。
+  // ---- 常数快路径（v0.5.0 收窄）----
+  //
+  // v0.4.4 的做法是「探几个点，值都一样就当成常数，直接 c·(hi−lo) 并标 error: 0」。
+  // 这是错的：有限个采样点相等**不能证明**函数恒定。
+  // 反例（独立测试给出的）：q(x) = max(0, 1 − 100|x − 0.4|) 在 [0,1] 上，
+  // 支撑区间只有 [0.39, 0.41]，7 个探针全落在支撑之外 ⇒ 读出 0，
+  // 程序返回 value: 0、note: 「精确值」，而真值是 0.01。
+  //
+  // 现在只认**显式声明**的常数：
+  //  - opts.constValue 给了有限数 ⇒ 调用方已声明「这是常数」；
+  //  - 或被积函数带有 `isConstant = true` 标记（预设层显式标注）。
+  // 一般函数一律走完整求积，绝不拿采样结果冒充「已证明恒定」。
   {
-    // 只用**内部**采样点，不碰端点：端点可能恰好落在跳跃点上（例如分段函数的右端点），
-    // 那一点的值不能代表整个区间，否则会把「区间内恒为常数」误判为「非常数」。
-    const eps = (hi - lo) * 1e-9
-    const inner = (r) => lo + eps + (hi - lo - 2 * eps) * r
-    const probes = [inner(0.07), inner(0.29), inner(0.5), inner(0.71), inner(0.93)]
-    const vals = probes.map((x) => ev(x))
-    const same = vals.every((v) => isNum(v) && v === vals[0])
-    if (same) {
-      // 再用无理数比例避开与等距网格重合，确认一次
-      const odd = [inner(0.3141592), inner(0.7071067), inner(0.9123456)]
-      const oddVals = odd.map((x) => ev(x))
-      if (oddVals.every((v) => isNum(v) && v === vals[0])) {
-        return {
-          ok: true,
-          value: sign * vals[0] * (hi - lo),
-          status: 'ok',
-          error: 0,
-          evals: ctx.evals,
-          note: '被积函数在区间内为常数，直接给出精确值。'
-        }
+    const declared =
+      opts.constValue !== undefined && opts.constValue !== null && isNum(Number(opts.constValue))
+        ? Number(opts.constValue)
+        : f.isConstant === true && isNum(f.constValue)
+          ? Number(f.constValue)
+          : null
+    if (declared !== null) {
+      return {
+        ok: true,
+        value: sign * declared * (hi - lo),
+        status: 'ok',
+        error: 0,
+        evals: ctx.evals,
+        note: '调用方声明该函数在区间内为常数，按 c·(b−a) 直接给出。（不是由采样推断出来的）'
       }
     }
   }
 
+  // ---- 等距对照（只用来**否决**自适应结果，不用来取代它）----
+  //
+  // 这一层的目标是挡住「端点与中点同相位」的混叠：1 + cos(3200πx) 在 [0,1] 上，
+  // 自适应 Simpson 的 delta 恰为 0，一步「收敛」到 2（真值 1）。
+  //
+  // 但等距采样**漏掉窄峰**同样危险：q = max(0, 1−100|x−0.4|) 的支撑只有宽 0.02，
+  // 64 段等距根本采不到峰顶，两套等距都给出 0 且彼此「一致」。
+  // v0.4.4 的判据（两套等距一致但与自适应差很多 ⇒ 采信等距）会把正确的 0.01
+  // 换成错误的 0。
+  //
+  // 所以判据改成**有方向**的：
+  //  - 只有在「自适应结果与等距严重不符」**且**「自适应连一个离群采样都没碰到」时
+  //    才怀疑混叠 —— 混叠的特征是自适应全程只看到几乎相同的值；
+  //  - 窄峰的特征相反：自适应**确实**细分到了一个与周围不同量级的局部值。
+  //    这种情况下保留自适应结果。
+  //
+  // 这个判据不完美（更彻底的方案见 FINAL-ACCEPTANCE A-22），但两个方向都不会错得太离谱。
   const mCoarse = Math.max(8, Math.round((hi - lo) * 64))
   const altA = compositeSimpson(mCoarse)
   const altB = compositeSimpson(mCoarse * 3)
   if (isNum(altA) && isNum(altB)) {
     const spread = Math.abs(altB - altA)
     const scale = Math.max(Math.abs(altB), Math.abs(value), 1e-12)
-
-    // 「两套等距是否一致」的判据要按复合 Simpson 的**理论误差量级**来定。
-    // 复合 Simpson 误差 ∝ (hi−lo)·h⁴·max|f⁗|。我们没有 f⁗ 的先验，
-    // 但可以用两套密度的差本身估计：细化 3 倍后误差应缩小约 3⁴ = 81 倍。
-    // 若实测的收缩比接近这个量级，说明两套都对；若不收缩，才是真有问题。
-    // 这里用一个宽松但有效的判据：spread 超过 |altB| 的 1% 才算「矛盾」。
-    // （1% 对光滑函数的 64 段复合 Simpson 来说绰绰有余，而真正的混叠误差是 100%。）
     const contradictory = spread > 0.01 * scale
-
-    // 自适应被混叠骗了：两套等距互相吻合，却与自适应结果严重不符。
-    // 判据用「相对差」：混叠造成的是 100% 量级的误差，而正常数值噪声远小于 0.5%。
     const relDiff = Math.abs(altB - value) / scale
-    if (!contradictory && relDiff > 5e-3) {
-      value = altB
-      status = 'ok'
-      note = '自适应细分的结果与两套等距采样严重不一致（疑似混叠），已采用等距细采样的值。'
-    } else if (contradictory) {
+
+    // 探测是否存在窄结构（窄峰 / 尖点）。
+    // 有窄结构时，**等距采样的结论一律不可信**：它可能漏掉峰（得到 0），
+    // 也可能恰好扫到峰（得到接近真值），两套密度给出不同答案只是因为扫没扫到。
+    const sawLocalStructure = probeLocalStructure(ev, lo, hi)
+
+    if (contradictory && !sawLocalStructure) {
+      // 两套等距互相矛盾，且函数本身没有窄结构 ⇒ 可能真的是奇点或剧烈振荡
       return {
         ok: false,
         value: null,
@@ -225,6 +279,48 @@ export function integrate1D(f, a, b, opts = {}) {
         error: spread,
         evals: ctx.evals,
         note: '两套不同密度的求积结果相差超过 1%，无法给出可靠值（可能是奇点或剧烈振荡）。'
+      }
+    }
+    if (relDiff > 5e-3 && !sawLocalStructure) {
+      // 自适应与等距严重不符，而且自适应全程没看到任何局部结构 ⇒ 疑似混叠
+      value = altB
+      status = 'coarse'
+      note =
+        '自适应细分的每一步都只看到几乎相同的值，疑似与高频振荡同相位（混叠）；' +
+        '已改用等距细采样的结果，但两套方法都给不出严格误差界。'
+    } else if (sawLocalStructure && (contradictory || relDiff > 5e-3)) {
+      // 函数有窄结构，而两种方法的答案互相打架 —— 这说明**至少有一方漏掉了峰**，
+      // 但无法判断是哪一个。这时不能挑一个数报出去。
+      //
+      // 具体例子：q = max(0, 1−100|x−0.4|) 在 [0,1] 上，
+      // 自适应 Simpson 首层三点 q(0)=q(0.5)=q(1)=0，直接「收敛」到 0；
+      // 这恰好是真的漏了峰。若这里采信自适应结果，就会报 0（真值 0.01）——
+      // 与 v0.4.4 的错误一模一样，只是换了个位置。
+      //
+      // 更彻底的方案是「全局密集预扫描 + 分层自适应」（见 FINAL-ACCEPTANCE A-22），
+      // 那属于最终验收阶段的通用积分算法工作，本版本只做诚实的不确定标记。
+      const densest = compositeSimpson(Math.max(8, Math.round((hi - lo) * 768)))
+      const candidates = [value, altB, isNum(densest) ? densest : null].filter((v) => isNum(v))
+      const spreadAll = candidates.length ? Math.max(...candidates) - Math.min(...candidates) : 0
+      if (candidates.length && spreadAll <= 1e-6 * Math.max(1, Math.abs(value))) {
+        // 三种方法恰好一致 ⇒ 可以说「近似值」，但绝非严格精确
+        status = 'coarse'
+        note =
+          '函数在本区间有窄结构（窄峰 / 尖点），三种方法给出的值一致；' +
+          '区间内可能还有更窄的结构未被采到，因此这只是一个数值近似，不是严格值。'
+      } else {
+        return {
+          ok: false,
+          value: null,
+          status: 'uncertain',
+          error: spreadAll,
+          evals: ctx.evals,
+          note:
+            '函数在本区间有明显的窄结构（窄峰 / 尖点），自适应与等距采样给出互相矛盾的答案：' +
+            `自适应 ${isNum(value) ? value.toPrecision(6) : '—'}、等距 ${isNum(altB) ? altB.toPrecision(6) : '—'}、` +
+            `更密的等距 ${isNum(densest) ? densest.toPrecision(6) : '—'}。` +
+            '至少有一方漏掉了峰，无法判定真值，因此不给数。'
+        }
       }
     }
   }
@@ -404,16 +500,43 @@ export function accumulate({ q, u0, u1, A0 = 0, breakAt = [], integrateOpts = {}
     const vm = q(mid)
     const sg = isNum(vm) ? Math.sign(vm) : 0
 
+    // ---- 段内取值用「左极限」----
+    //
+    // 分段函数在**段右端点**上通常返回下一段的值：例如
+    //   q(t) = t < 4 ? 3 : (t < 8 ? 0 : −2)
+    // 在区间 [4,8] 上，内点全是 0，但 q(8) = −2（下一段的起点）。
+    // 直接把这个 q 喂给 Simpson，端点值 −2 会把整段积分污染成负数：
+    // 实测两套等距分别给 −0.0104 与 −0.0035，彼此矛盾，最后判成 uncertain。
+    //
+    // 这是「分段函数的端点归属」问题，不是求积算法的问题：
+    // 在 (a, b] 上积分与在 (a, b) 上积分对连续函数完全一样，
+    // 对分段函数则必须理解为**左连续取值**。这里显式做这个替换，
+    // 只在**已知分段点**处生效（没有 breakAt 的函数行为不变）。
+    const atCut = new Set(cuts)
+    const qLeft = (x) => {
+      // 若 x 恰好是某个切割点且不是整个区间的左端，用它左边一点的值
+      if (x === a) return q(x)
+      if (atCut.has(x)) {
+        const back = x - (b - a) * 1e-10
+        const v = q(back)
+        if (isNum(v)) return v
+      }
+      return q(x)
+    }
+    // 只有一个切割点（即没有分段信息）时不必替换
+    const useLeft = known.length > 0
+    const qSeg = useLeft ? qLeft : q
+
     // 净积分：整段直接算
-    const rNet = integrate1D(q, a, b, integrateOpts)
+    const rNet = integrate1D(qSeg, a, b, integrateOpts)
     if (!rNet.ok) {
       status = rNet.status === 'exhausted' ? 'exhausted' : 'invalid'
       notes.push(rNet.note)
       break
     }
     // 正 / 负部分：同一段上分别积 max(q,0) 与 min(q,0)
-    const rPos = integrate1D((x) => Math.max(q(x), 0), a, b, integrateOpts)
-    const rNeg = integrate1D((x) => Math.min(q(x), 0), a, b, integrateOpts)
+    const rPos = integrate1D((x) => Math.max(qSeg(x), 0), a, b, integrateOpts)
+    const rNeg = integrate1D((x) => Math.min(qSeg(x), 0), a, b, integrateOpts)
     if (!rPos.ok || !rNeg.ok) {
       status = 'invalid'
       notes.push('正负分解积分失败。')

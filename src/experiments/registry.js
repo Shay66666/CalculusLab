@@ -52,6 +52,16 @@ const experimentModules = {
     loader: () => import('./projectile/ProjectileLab.vue'),
     delay: 120,
     timeout: 20000
+  }),
+  'sequence-limit': defineAsyncComponent({
+    loader: () => import('./sequence-limit/SequenceLimitLab.vue'),
+    delay: 120,
+    timeout: 20000
+  }),
+  'one-sided-limit': defineAsyncComponent({
+    loader: () => import('./one-sided-limit/FunctionLimitLab.vue'),
+    delay: 120,
+    timeout: 20000
   })
 }
 

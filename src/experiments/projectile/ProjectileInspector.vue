@@ -312,7 +312,9 @@ const angleAt45 = computed(() => analyticOpt.value?.at45)
             </div>
             <div class="readout__row">
               <dt>解析最优角 θ*</dt>
-              <dd class="mono">{{ fmt(analyticOpt?.angleDeg, 3) }}°</dd>
+              <dd class="mono">
+                {{ analyticOpt?.angleDeg === null ? '不存在唯一最优角' : `${fmt(analyticOpt?.angleDeg, 3)}°` }}
+              </dd>
             </div>
             <div class="readout__row">
               <dt>最大射程 Rmax</dt>
@@ -320,7 +322,9 @@ const angleAt45 = computed(() => analyticOpt.value?.at45)
             </div>
             <div class="readout__row">
               <dt>数值最优角（独立）</dt>
-              <dd class="mono">{{ fmt(numericOpt?.angleDeg, 3) }}°</dd>
+              <dd class="mono">
+                {{ numericOpt?.angleDeg === null ? '不存在（射程恒为 0）' : `${fmt(numericOpt?.angleDeg, 3)}°` }}
+              </dd>
             </div>
           </dl>
 
@@ -335,7 +339,7 @@ const angleAt45 = computed(() => analyticOpt.value?.at45)
           </p>
 
           <div class="ins__row">
-            <button class="btn btn--sm btn--primary" type="button" :disabled="!analyticOpt?.ok" @click="applyOptimalAngle()">
+            <button class="btn btn--sm btn--primary" type="button" :disabled="!analyticOpt?.ok || analyticOpt?.angleDeg === null" @click="applyOptimalAngle()">
               <Icon name="target" :size="13" />
               采用最优角
             </button>

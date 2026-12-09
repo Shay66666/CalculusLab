@@ -566,11 +566,60 @@ test('累积-45 integrate1D 不被高频混叠欺骗', () => {
   assert.ok(r.evals > 5, '不能只用 5 次求值就宣称收敛')
 })
 
-test('累积-46 恒零变化率不需要 1201 个子区间', () => {
-  const r = integrate1D(() => 0, 0, 1)
+test('累积-46 只有**显式声明**的常数才走精确快路径', () => {
+  // v0.5.0 起：有限采样相等不能证明函数恒定（反例见累积-48），
+  // 所以快路径只认调用方声明的常数。
+  const r = integrate1D(() => 0, 0, 1, { constValue: 0 })
   assert.equal(r.value, 0)
-  assert.ok(r.evals <= 20, `恒零函数的求值次数应很少，实际 ${r.evals}`)
-  const c = integrate1D(() => 3, 0, 2)
+  assert.equal(r.error, 0)
+  assert.ok(r.evals <= 20, `声明常数时应立刻返回，实际 ${r.evals}`)
+  const c = integrate1D(() => 3, 0, 2, { constValue: 3 })
   near(c.value, 6, 1e-12)
   assert.ok(c.evals <= 20)
+
+  // 未声明的一律走完整求积 —— 结果对，但不声称「证明了它是常数」
+  const u = integrate1D(() => 0, 0, 1)
+  assert.equal(u.ok, true)
+  near(u.value, 0, 1e-12)
+  assert.ok(!/为常数/.test(u.note ?? ''), '不得把采样结果说成「已证明是常数」')
+})
+
+/* ================================================================== */
+/* 十、v0.5.0 积分诚实性                                               */
+/* ================================================================== */
+
+test('累积-47 有限采样相等不能证明函数恒定（窄峰反例）', () => {
+  // q(x) = max(0, 1 − 100|x − 0.4|)：支撑只有 [0.39, 0.41]，真积分 0.01
+  const q = (x) => Math.max(0, 1 - 100 * Math.abs(x - 0.4))
+  const r = integrate1D(q, 0, 1)
+  // v0.4.4 的 bug：返回 value: 0、note「精确值」、error: 0
+  assert.ok(
+    r.ok === false || Math.abs(r.value - 0.01) < 1e-3,
+    `不得返回 0（真值 0.01），实际 ok=${r.ok} value=${r.value}`
+  )
+  assert.ok(!/精确值/.test(r.note ?? ''), '不得声称是精确值')
+  if (!r.ok) {
+    assert.equal(r.status, 'uncertain', '应明确标为无法判定')
+    assert.equal(r.value, null, '不确定时不给数')
+    assert.ok(/窄峰|窄结构/.test(r.note), '必须说明原因是窄结构')
+  }
+})
+
+test('累积-48 分段函数按已知分段点切段时用左极限取值', () => {
+  // [4,8] 段内恒为 0，但 q(8) = −2（下一段的起点）
+  const q = (t) => (t < 4 ? 3 : t < 8 ? 0 : -2)
+  // 单点调用 integrate1D 时它不知道 4 与 8 是分段点，端点值 q(8)=−2 会污染结果。
+  // 这就是为什么 accumulate() 必须接收 breakAt：语义信息在调用方手里。
+  const raw = integrate1D(q, 4, 8)
+  assert.ok(
+    (raw.ok === false) || Math.abs(raw.value) > 1e-4,
+    '未声明分段点时端点污染必然存在，不应得到 0'
+  )
+
+  const acc = accumulate({ q, u0: 0, u1: 12, A0: 10, breakAt: [4, 8] })
+  near(acc.net, 4, 1e-6)
+  near(acc.positive, 12, 1e-6)
+  near(acc.negativeAbs, 8, 1e-6)
+  near(acc.gross, 20, 1e-6)
+  assert.equal(acc.status, 'ok')
 })

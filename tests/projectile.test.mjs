@@ -446,3 +446,79 @@ test('抛体-35 预设参数合法且能建立模型', () => {
     assert.ok(m.solution.apexHeight >= p.h0 - 1e-9, `${p.id} 最高点不应低于抛出点`)
   }
 })
+
+/* ================================================================== */
+/* 十、v0.5.0 边界语义修复                                             */
+/* ================================================================== */
+
+test('抛体-36 slopeAt 的时间域与 stateAt 一致', () => {
+  const sol = projectileSolution(STD)
+  // v0.4.4 的 bug：负时间仍返回正常斜率
+  const before = slopeAt(sol, -1)
+  assert.equal(before.ok, false)
+  assert.equal(before.kind, 'out-of-range')
+  assert.equal(before.slope, null)
+  // 与 stateAt 的判定保持一致
+  const m = createProjectile(STD)
+  assert.equal(m.stateAt(-1).status, 'out-of-range')
+})
+
+test('抛体-37 落地后斜率不存在；恰好落地时才给「落地前」斜率', () => {
+  const sol = projectileSolution(STD)
+  const T = sol.flightTime
+  // v0.4.4 的 bug：T + 0.5 仍返回落地前斜率
+  const after = slopeAt(sol, T + 0.5)
+  assert.equal(after.ok, false)
+  assert.equal(after.kind, 'landed')
+  assert.equal(after.slope, null)
+
+  // 恰好落地：可以给落地前瞬时斜率，但必须标成 landing
+  const at = slopeAt(sol, T)
+  assert.equal(at.ok, true)
+  assert.equal(at.kind, 'landing', '必须与飞行中的 finite 区分')
+  near(at.slope, -1, 1e-6, '45° 落地斜率为 −1')
+})
+
+test('抛体-38 pathLength 非法采样数必须拒绝，不得返回虚假成功', () => {
+  const m = createProjectile(STD)
+  for (const bad of [NaN, -1, 0, 1, Infinity, 'abc']) {
+    const r = m.pathLength(1, { count: bad })
+    assert.equal(r.ok, false, `count=${String(bad)} 应被拒绝`)
+    assert.equal(r.value, null)
+    assert.ok(r.note.length > 0)
+  }
+  // 合法值照常工作
+  const ok = m.pathLength(1, { count: 500 })
+  assert.equal(ok.ok, true)
+  assert.ok(ok.value > 0)
+  // t 本身非法同样拒绝
+  assert.equal(m.pathLength(NaN).ok, false)
+  assert.equal(m.pathLength(-1).ok, false)
+})
+
+test('抛体-39 v0 = 0 时不存在唯一最优角（解析与数值都必须说清楚）', () => {
+  const a = optimalAngle(0, 10, 9.8)
+  assert.equal(a.angleDeg, null, '解析侧不得给出角度')
+  assert.equal(a.degenerate, true)
+  assert.ok(/不存在唯一最优角/.test(a.note))
+
+  const n = numericOptimalAngle(0, 10, 9.8)
+  // v0.4.4 的 bug：返回 3.5e-11°
+  assert.equal(n.angleDeg, null, '数值侧也不得给出一个具体角度')
+  assert.equal(n.range, 0)
+  assert.equal(n.degenerate, true)
+})
+
+test('抛体-40 竖直上抛最高点：速度为零 ⇒ 切线斜率不可用，但轨迹仍在竖直线上', () => {
+  const sol = projectileSolution({ v0: 15, angleDeg: 90, h0: 0, g: 9.8 })
+  const s = slopeAt(sol, sol.apexTime)
+  assert.equal(s.ok, false)
+  assert.equal(s.kind, 'degenerate', '速度向量为零 ⇒ 切线斜率无定义')
+  assert.equal(s.slope, null)
+
+  // 但几何轨迹是一条竖直线 —— 这两件事不能混为一谈
+  const tr = trajectoryY(sol, 0)
+  assert.equal(tr.kind, 'vertical')
+  // 轨迹上除 x = 0 之外没有点
+  assert.equal(trajectoryY(sol, 2).ok, false)
+})
