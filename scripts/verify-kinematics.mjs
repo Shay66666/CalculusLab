@@ -266,6 +266,147 @@ for (const slug of ['function-plotter', 'riemann', 'accumulation', 'derivative-d
   expect(found > 0, `${slug} 正常渲染（${found} 个绘图节点）`)
 }
 
+/* ----------------------------------------------------------------- 15b */
+note('\n[15b] 三图曲线像素坐标与真实函数值一致（v0.4.1 修复项）')
+await page.goto(url('kinematics'), { waitUntil: 'networkidle' })
+await page.waitForTimeout(1200)
+// 切到制动预设：分段模型最容易暴露坐标 bug
+await page.getByRole('button', { name: /制动至停止/ }).first().click()
+await page.waitForTimeout(900)
+
+const geom = await page.evaluate(() => {
+  const svg = document.querySelector('.triple__svg')
+  if (!svg) return null
+  const panels = [...svg.querySelectorAll('g')].filter((g) => g.querySelector('.triple__panel'))
+  const out = []
+  for (const g of panels) {
+    const poly = g.querySelector('polyline')
+    if (!poly) continue
+    const pts = (poly.getAttribute('points') || '').trim().split(/\s+/)
+    const first = pts[0] ? pts[0].split(',').map(Number) : null
+    const last = pts[pts.length - 1] ? pts[pts.length - 1].split(',').map(Number) : null
+    out.push({ cls: poly.getAttribute('class'), count: pts.length, first, last })
+  }
+  return out
+})
+expect(Boolean(geom) && geom.length === 3, `三张图都能取到曲线（${geom ? geom.length : 0} 条）`)
+
+// 每条曲线的所有点都必须落在对应面板的纵向范围内（不得飞出画板）
+const inPanel = await page.evaluate(() => {
+  const svg = document.querySelector('.triple__svg')
+  const rects = [...svg.querySelectorAll('.triple__panel')].map((r) => ({
+    y: Number(r.getAttribute('y')),
+    h: Number(r.getAttribute('height'))
+  }))
+  const polylines = [...svg.querySelectorAll('polyline')]
+  const bad = []
+  polylines.forEach((poly, i) => {
+    const box = rects[i]
+    if (!box) return
+    for (const pt of (poly.getAttribute('points') || '').trim().split(/\s+/)) {
+      const y = Number(pt.split(',')[1])
+      if (!Number.isFinite(y)) continue
+      if (y < box.y - 1 || y > box.y + box.h + 1) bad.push({ i, y, box })
+    }
+  })
+  return bad
+})
+expect(inPanel.length === 0, `三图所有点都在各自面板内（越界 ${inPanel.length} 个点）`)
+
+// 加速度曲线在分段点必须分成两段
+const aSegments = await page.evaluate(() => {
+  const svg = document.querySelector('.triple__svg')
+  const polylines = [...svg.querySelectorAll('polyline.triple__curve--a')]
+  return polylines.length
+})
+expect(aSegments === 2, `制动模型加速度曲线在 t* 处断开成两段（实际 ${aSegments} 段）`)
+
+const gapVisible = await page.locator('.triple__gap').count()
+expect(gapVisible >= 1, `分段点有竖直虚线标记（${gapVisible} 条）`)
+
+/* ----------------------------------------------------------------- 15c */
+note('\n[15c] 分段点：加速度不存在但加速度积分成立')
+await page.evaluate(() => {
+  const range = document.querySelector('.transport__range')
+  if (!range) return
+  range.value = '4'
+  range.dispatchEvent(new Event('input', { bubbles: true }))
+})
+await page.waitForTimeout(700)
+
+const readAtBreak = await page.evaluate(() => {
+  const text = document.querySelector('.ins')?.textContent || ''
+  return text
+})
+expect(/不存在/.test(readAtBreak), 't = t* 处加速度显示「不存在」')
+
+// 展开「微积分闭环验证」
+const closureHead = page.locator('.cs__head', { hasText: '微积分闭环验证' })
+expect(await closureHead.count() > 0, '存在「微积分闭环验证」折叠面板')
+const closureBodyVisible = await page.locator('.tbl', { hasText: '关系' }).isVisible().catch(() => false)
+if (!closureBodyVisible) await closureHead.first().click()
+await page.waitForTimeout(600)
+const closureRowTexts = await page.locator('.tbl tbody tr').allTextContents()
+expect(closureRowTexts.length >= 4, `闭环表格有 4 行（实际 ${closureRowTexts.length} 行）`)
+expect(closureRowTexts.some((r) => /∫/.test(r) && /v\(t\) − v\(0\)/.test(r)),
+  '表格里有「v(t) − v(0) = ∫a dτ」这一行')
+const dvRow = closureRowTexts.find((r) => /v\(t\) − v\(0\)/.test(r)) ?? ''
+expect(/-8/.test(dvRow), `Δv = ∫a 一行给出 −8（加速度不存在但积分存在），实际「${dvRow}」`)
+const dsRow = closureRowTexts.find((r) => /s\(t\) − s\(0\)/.test(r)) ?? ''
+expect(/16/.test(dsRow), `Δs = ∫v 一行给出 16，实际「${dsRow}」`)
+// 加速度不存在的那一行必须明确标注，而不是给一个数字
+const aRow = closureRowTexts.find((r) => /a\(t\)/.test(r)) ?? ''
+expect(/—/.test(aRow), `a = v′ 一行不给数值，实际「${aRow}」`)
+const closurePanelText = await page.locator('.ins').textContent()
+expect(/不存在|不可导|可积/.test(closurePanelText), '闭环面板解释了这一行「不存在但可积」')
+
+/* ----------------------------------------------------------------- 15d */
+note('\n[15d] 数值分析面板：固定步长与自适应两栏分开')
+await page.getByRole('button', { name: /恒定负加速度与反向/ }).first().click()
+await page.waitForTimeout(700)
+const numHead = page.locator('.cs__head', { hasText: '数值分析' })
+if (await numHead.count()) {
+  const visible = await page.locator('.tbl--num').isVisible().catch(() => false)
+  if (!visible) await numHead.first().click()
+  await page.waitForTimeout(500)
+  const numText = await page.locator('.ins').textContent()
+  expect(/固定步长/.test(numText), '有「固定步长」一行')
+  expect(/自适应/.test(numText), '有「自适应」一行')
+  expect(/不是导数/.test(numText), '明确说明固定步长差商不是导数')
+  expect(!/最优步长比一阶差分更小/.test(numText), '不再断言二阶最优步长必然更小')
+}
+
+/* ----------------------------------------------------------------- 15e */
+note('\n[15e] 数据记录带参数快照，改参数后提示跨参数')
+await page.getByRole('button', { name: /记录当前时刻/ }).first().click()
+await page.waitForTimeout(300)
+// 改一个参数，再记一条
+const paramSlider = page.locator('.ins input[type="range"]').first()
+if (await paramSlider.count()) {
+  await paramSlider.fill('10')
+  await page.waitForTimeout(500)
+  await page.getByRole('button', { name: /记录当前时刻/ }).first().click()
+  await page.waitForTimeout(400)
+  const recText = await page.locator('.ins').textContent()
+  expect(/跨了不同的预设 \/ 参数|参数快照/.test(recText), '界面提示记录跨参数并保留快照')
+}
+
+/* ----------------------------------------------------------------- 15f */
+note('\n[15f] 运动学最新截图')
+await page.getByRole('button', { name: /制动至停止/ }).first().click()
+await page.waitForTimeout(800)
+await page.screenshot({ path: `${OUT}/v0.4.1-kinematics-braking.png` })
+await page.getByRole('button', { name: /恒定负加速度与反向/ }).first().click()
+await page.waitForTimeout(700)
+await page.evaluate(() => {
+  const range = document.querySelector('.transport__range')
+  if (!range) return
+  range.value = '6'
+  range.dispatchEvent(new Event('input', { bubbles: true }))
+})
+await page.waitForTimeout(700)
+await page.screenshot({ path: `${OUT}/v0.4.1-kinematics-triple.png` })
+
 /* ----------------------------------------------------------------- 16 */
 note('\n[16] 控制台无报错')
 expect(errors.length === 0, `无控制台错误（${errors.length} 条）`)

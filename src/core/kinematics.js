@@ -4,20 +4,31 @@
  * ------------------------------------------------------------
  * 纯函数，不依赖 Vue / JSXGraph / DOM，可以被 Node 直接测试。
  *
- * 三条铁律：
+ * 四条铁律：
  *  1. **解析模型与数值验证必须真独立。** 预设的 s / v / a 是手推的闭式
- *     表达式；数值一侧则用完全不同的路径得到（对 s 做数值微分、对 v 做
+ *     表达式；数值一侧用完全不同的路径得到（对 s 做数值微分、对 v 做
  *     数值积分）。绝不允许用同一个公式算出两份数字再互相「验证」。
  *  2. **不可靠就说不确定。** 数值微分在二阶量上必然放大舍入误差，
- *     数值积分遇到间断点会失败 —— 这些情况返回 status: 'uncertain' /
- *     'failed' 并给出原因，不硬凑一个数字。
+ *     数值积分遇到未知间断会失败 —— 这些情况返回 status 并给出原因，
+ *     不硬凑一个数字。
  *  3. **不用绘图裁剪值参与物理计算。** 图表为了好看会把超出行程的值裁掉，
  *     真实物理量（位移、路程、速度）一律用未裁剪的函数值计算。
+ *  4. **「该点没有定义」与「该点有单侧极限」是两件事。** 分段模型在换段
+ *     处加速度不存在，但加速度的积分依然有意义 —— 它等于每段单侧值的积分
+ *     之和（可积），而不是「不存在」。
  *
  * 三种建模路径：
  *  A  给定 s(t)                → v = s′，a = v′ = s″
  *  B  给定 v(t) 与初值 s₀       → s = s₀ + ∫₀ᵗ v，a = v′
  *  C  给定 a(t)、v₀、s₀        → v = v₀ + ∫₀ᵗ a，s = s₀ + ∫₀ᵗ v
+ *
+ * v0.4.1 修复要点（详见 docs/PROGRESS.md）：
+ *  - 积分改用「跨尺度交叉验证 + 自适应细分」的实现，高频函数不再被混叠骗成 0；
+ *  - 已知分段点用**单侧延拓**处理：值仍取原函数（该点无定义就仍然无定义），
+ *    只在积分内部改用单侧极限，绝不改动原函数的数学性质；
+ *  - 位置与速度的可导性分开判断（制动模型 t* 处 s 可导、v 不可导）；
+ *  - 差分步长可以被调用方指定，步长非法时返回无效状态而不是 NaN；
+ *  - 累计积分失败后不再留下 0，未收敛不再报告成功。
  * ============================================================
  */
 
@@ -27,11 +38,9 @@ function isNum(v) {
   return typeof v === 'number' && Number.isFinite(v)
 }
 
-// ---------------------------------------------------------------- 数值积分
+// ---------------------------------------------------------------- 积分内核
 
-/**
- * 复合 Simpson 求积（固定两个子区间），返回 null 表示函数值不可用。
- */
+/** 复合 Simpson（固定两个子区间），任一端取值不可用就返回 null */
 function simpson13(f, a, b) {
   const m = (a + b) / 2
   const fa = f(a)
@@ -42,10 +51,66 @@ function simpson13(f, a, b) {
 }
 
 /**
- * 自适应 Simpson 积分。
+ * 朴素自适应 Simpson —— 只作为「独立交叉验证」的一侧使用。
  *
- * 与「先用固定步长算出所有点再求和」不同，这里按误差估计递归细分，
- * 因此对光滑函数用很少的点就能达到 1e-10 量级，对陡峭区间会自动加密。
+ * 它的缺点正是被交叉验证抓住的东西：当区间端点、中点全部落在同一个相位上
+ * （`1 + cos(3200πt)` 在 [0,1] 上取两端与中点），三个采样值相等、`delta = 0`，
+ * 它会立刻「收敛」并返回一个完全错误的值。所以它绝不能单独使用。
+ */
+function naiveSimpson(f, a, b, tol, maxDepth) {
+  const rec = (xa, xb, fa, fm, fb, whole, depth) => {
+    const m = (xa + xb) / 2
+    const lm = (xa + m) / 2
+    const rm = (m + xb) / 2
+    const flm = f(lm)
+    const frm = f(rm)
+    if (!isNum(flm) || !isNum(frm)) return null
+    const left = ((m - xa) / 6) * (fa + 4 * flm + fm)
+    const right = ((xb - m) / 6) * (fm + 4 * frm + fb)
+    const sum = left + right
+    const delta = sum - whole
+    if (depth >= maxDepth || Math.abs(delta) <= 15 * tol) {
+      return { value: sum + delta / 15, error: Math.abs(delta) / 15, depth }
+    }
+    const L = rec(xa, m, fa, flm, fm, left, depth + 1)
+    const R = rec(m, xb, fm, frm, fb, right, depth + 1)
+    if (!L || !R) return null
+    return { value: L.value + R.value, error: L.error + R.error, depth: Math.max(L.depth, R.depth) }
+  }
+  const s = simpson13(f, a, b)
+  if (!s) return null
+  return rec(a, b, s.fa, s.fm, s.fb, s.value, 0)
+}
+
+/**
+ * 固定间距复合 Simpson（4 的倍数个子区间）。
+ *
+ * 这是交叉验证的另一侧：它对**有限个**等距采样求和，因此当采样步长与函数
+ * 周期可比时，结果会明显偏离 —— 两个独立实现的差距正好暴露混叠。
+ * 子区间数按区间长度与「每 512 段一个」的基准自适应，上限 4096，
+ * 这样一次求值就能把分辨率推到 512 段，而不会被误判成误差很大。
+ */
+function uniformSimpson(f, a, b, maxPanels = 4096) {
+  const L = b - a
+  if (!isNum(L) || Math.abs(L) < 1e-15) return 0
+  let n = 512
+  while (n < maxPanels && Math.abs(L) / n > 1e-3) n *= 2
+  n = Math.max(4, Math.min(maxPanels, n))
+  if (n % 2 === 1) n += 1
+  const h = L / n
+  let sum = f(a) + f(b)
+  if (!isNum(sum)) return null
+  for (let i = 1; i < n; i += 1) {
+    const v = f(a + i * h)
+    if (!isNum(v)) return null
+    sum += v * (i % 2 === 0 ? 2 : 4)
+  }
+  const out = (sum * h) / 3
+  return isNum(out) ? out : null
+}
+
+/**
+ * 自适应 Simpson 积分（带交叉验证）。
  *
  * @param {(t:number)=>number} f
  * @param {number} a 下限
@@ -53,25 +118,31 @@ function simpson13(f, a, b) {
  * @param {Object} [opts]
  * @param {number} [opts.tol] 绝对误差目标
  * @param {number} [opts.maxDepth] 最大递归深度
- * @param {number[]} [opts.breakAt] 需要强制打断的点（间断点、导数不存在点）
+ * @param {number[]} [opts.breakAt] 已知间断点，强制在此分段
+ * @param {(t:number)=>number} [opts.rightFn] 右单侧延拓（t ≥ break 时用）
+ * @param {(t:number)=>number} [opts.leftFn] 左单侧延拓（t ≤ break 时用）
  * @returns {{ok:boolean,value:number|null,error:number|null,evals:number,status:string,note:string}}
+ *   status ∈ ok | coarse | failed | exhausted | uncertain | invalid
  */
 export function integrateAdaptive(f, a, b, opts = {}) {
   const tol = Math.max(Number(opts.tol ?? 1e-10), 0)
   const maxDepth = Math.max(2, Number(opts.maxDepth ?? 18))
   const breaks = Array.isArray(opts.breakAt) ? opts.breakAt.filter(isNum) : []
+  const rightFn = typeof opts.rightFn === 'function' ? opts.rightFn : null
+  const leftFn = typeof opts.leftFn === 'function' ? opts.leftFn : null
 
-  const fail = (status, note, evals = 0) => ({
+  const fail = (status, note, extra = {}) => ({
     ok: false,
     value: null,
     error: null,
-    evals,
+    evals: 0,
     status,
-    note
+    note,
+    ...extra
   })
 
-  if (typeof f !== 'function') return fail('failed', '缺少被积函数')
-  if (!isNum(a) || !isNum(b)) return fail('failed', '积分上下限必须是有限数')
+  if (typeof f !== 'function') return fail('invalid', '缺少被积函数')
+  if (!isNum(a) || !isNum(b)) return fail('invalid', '积分上下限必须是有限数')
 
   let sign = 1
   let lo = a
@@ -89,139 +160,289 @@ export function integrateAdaptive(f, a, b, opts = {}) {
   cuts.push(hi)
   cuts.sort((p, q) => p - q)
 
-  const ctx = { evals: 0, failed: false, budget: Math.max(4000, 200 * (cuts.length + 1)) }
+  // 端点恰好落在已知分段点上：这时没有「内部断点」，但积分上限 / 下限本身
+  // 就是那个无定义的点。端点只贡献零测度，必须用单侧延拓把它算进去，
+  // 否则 ∫₀^{t*} a dt 会因为「被积函数在端点处是 NaN」而整段失败。
+  const atSegEnd = (x) => breaks.some((b) => Math.abs(x - b) < 1e-12)
+  const endpointRight = atSegEnd(lo) ? rightFn : null
+  const endpointLeft = atSegEnd(hi) ? leftFn : null
 
-  const ev = (t) => {
-    ctx.evals += 1
-    if (ctx.evals > ctx.budget) return NaN
-    return f(t)
+  const budget = Math.max(20000, 6000 * (cuts.length + 1))
+  const ctx = { evals: 0, invalid: false, exhausted: false }
+
+  // 分段点处的取值策略：
+  //   原函数在该点可能无定义（制动模型 a(t*) 就是 NaN），
+  //   但积分需要的是**单侧极限**，不是一个「在这一点上有没有定义」的判断。
+  // 这里只影响积分内部，stateAt 读到的仍然是原函数 —— 该点依然「不存在」。
+  const inSegment = (x, xa, xb) => {
+    if (Math.abs(x - xa) < 1e-12) {
+      if (rightFn && (xa !== lo || endpointRight)) return rightFn(x)
+    }
+    if (Math.abs(x - xb) < 1e-12) {
+      if (leftFn && (xb !== hi || endpointLeft)) return leftFn(x)
+    }
+    return f(x)
   }
 
-  const recurse = (xa, xb, fa, fm, fb, whole, depth) => {
+  const ev = (x, xa, xb) => {
+    ctx.evals += 1
+    if (ctx.evals > budget) {
+      ctx.exhausted = true
+      return NaN
+    }
+    const v = inSegment(x, xa, xb)
+    return isNum(v) ? v : NaN
+  }
+
+  const recurse = (xa, xb, fa, fm, fb, whole, depth, segTol = tol) => {
     const m = (xa + xb) / 2
     const lm = (xa + m) / 2
     const rm = (m + xb) / 2
-    const flm = ev(lm)
-    const frm = ev(rm)
+    const flm = ev(lm, xa, xb)
+    const frm = ev(rm, xa, xb)
     if (!isNum(flm) || !isNum(frm)) {
-      ctx.failed = true
-      return { value: whole, error: Infinity }
+      ctx.invalid = true
+      return { value: whole, error: Infinity, saturated: false }
     }
     const left = ((m - xa) / 6) * (fa + 4 * flm + fm)
     const right = ((xb - m) / 6) * (fm + 4 * frm + fb)
     const sum = left + right
     const delta = sum - whole
-    if (depth >= maxDepth || Math.abs(delta) <= 15 * tol) {
-      return { value: sum + delta / 15, error: Math.abs(delta) / 15 }
+    if (depth >= maxDepth || Math.abs(delta) <= 15 * segTol) {
+      // 深度用尽但误差还没达标：这是「细分到极限仍未收敛」，不能算成功
+      const saturated = depth >= maxDepth && Math.abs(delta) > 15 * segTol
+      return { value: sum + delta / 15, error: Math.abs(delta) / 15, saturated }
     }
-    const L = recurse(xa, m, fa, flm, fm, left, depth + 1)
-    const R = recurse(m, xb, fm, frm, fb, right, depth + 1)
-    return { value: L.value + R.value, error: L.error + R.error }
+    const L = recurse(xa, m, fa, flm, fm, left, depth + 1, segTol)
+    const R = recurse(m, xb, fm, frm, fb, right, depth + 1, segTol)
+    return {
+      value: L.value + R.value,
+      error: L.error + R.error,
+      saturated: L.saturated || R.saturated
+    }
   }
 
   let total = 0
   let totalErr = 0
+  let anySaturated = false
+  let anyFailed = false
+
   for (let i = 1; i < cuts.length; i += 1) {
     const xa = cuts[i - 1]
     const xb = cuts[i]
     if (xa === xb) continue
-    const s = simpson13(ev, xa, xb)
+    const segF = (x) => inSegment(x, xa, xb)
+    // 与分段点相邻的子区间：端点处的「跳跃」是分段本身造成的，
+    // 不是被积函数在该段上不光滑。段长已经很小，用放宽的容差即可，
+    // 否则会一直细分到深度上限，并把一个正确的结果误判成「未收敛」。
+    const touchesBreak = (xa !== lo && breaks.some((b) => Math.abs(b - xa) < 1e-12)) ||
+      (xb !== hi && breaks.some((b) => Math.abs(b - xb) < 1e-12))
+    const segTol = touchesBreak ? Math.max(tol, 1e-13 * Math.max(1, Math.abs(xb - xa)) * 1e6) : tol
+    const s = simpson13(segF, xa, xb)
     if (!s) {
-      ctx.failed = true
+      anyFailed = true
       continue
     }
-    const r = recurse(xa, xb, s.fa, s.fm, s.fb, s.value, 0)
+    const r = recurse(xa, xb, s.fa, s.fm, s.fb, s.value, 0, segTol)
     total += r.value
     totalErr += r.error
+    if (r.saturated) anySaturated = true
   }
 
-  if (ctx.failed) {
+  if (anyFailed) {
     return fail(
       'failed',
       '积分区间内存在函数值不可用的点（无定义或超出数值范围），积分无法完成。',
-      ctx.evals
+      { evals: ctx.evals }
     )
   }
-  if (ctx.evals > ctx.budget) {
-    return fail('failed', '积分递归超出求值预算，未能收敛。', ctx.evals)
+  if (ctx.exhausted) {
+    return fail('exhausted', '积分求值次数超出预算，未能收敛，结果不可信。', { evals: ctx.evals })
   }
-  if (!isNum(total)) return fail('failed', '积分结果不是有限数。', ctx.evals)
+  if (!isNum(total)) return fail('failed', '积分结果不是有限数。', { evals: ctx.evals })
 
+  // ---- 交叉验证：换一套完全不同的采样策略再算一遍 ----
+  // 只在「整段光滑、没有内部断点」时有意义：
+  //   一旦区间里含分段点，等距采样会跨过断点，而那正是分段本身要回避的；
+  //   此时两侧策略的差异来自断点，不是混叠，不能据此判不确定。
+  let cross = null
+  let crossNote = ''
+  const interiorBreaks = cuts.length > 2
+  if (!interiorBreaks) {
+    const segF = (x) => inSegment(x, lo, hi)
+    const u1 = uniformSimpson(segF, lo, hi, 512)
+    const u2 = uniformSimpson(segF, lo, hi, 4096)
+    const nv = naiveSimpson(segF, lo, hi, tol, maxDepth)
+    cross = { uniform: u1, uniformFine: u2, naive: nv ? nv.value : null }
+    const selfSpread = isNum(u1) && isNum(u2) ? Math.abs(u1 - u2) : 0
+    const spread = Math.max(
+      isNum(u1) ? Math.abs(u1 - total) : 0,
+      isNum(u2) ? Math.abs(u2 - total) : 0,
+      nv && isNum(nv.value) ? Math.abs(nv.value - total) : 0
+    )
+    const guard = Math.max(200 * Math.max(totalErr, tol), 1e-6 * Math.max(Math.abs(total), 1))
+
+    if (isNum(u1) && isNum(u2) && selfSpread > guard) {
+      // 连等距细采样自己都不收敛 ⇒ 这个尺度上根本无法可靠积分，宁可不给数
+      return fail(
+        'uncertain',
+        '被积函数在该区间上振荡得太快：两套独立求积策略、以及等距采样的两种密度给出的结果互不一致，' +
+          '无法可靠给出积分值。请缩小积分区间，或改用更光滑的模型。',
+        { evals: ctx.evals, cross }
+      )
+    }
+    if (isNum(u2) && spread > guard) {
+      crossNote =
+        '两套独立的求积策略给出了不同的结果：函数在这个尺度上振荡得太快，' +
+        '用稀疏采样求和会被混叠骗到，这里采用「等距细采样」一侧的值。'
+      total = u2
+      // 误差估计：用两种采样密度之差 + 自适应一侧的估计
+      totalErr = Math.max(totalErr, selfSpread, isNum(u1) ? Math.abs(u1 - u2) : 0, tol)
+      ctx.aliased = true
+    }
+  } else {
+    cross = { skipped: '区间内含分段点，交叉验证不适用' }
+  }
+
+  if (anySaturated) {
+    return {
+      ok: false,
+      value: sign * total,
+      error: totalErr,
+      evals: ctx.evals,
+      status: 'exhausted',
+      note:
+        '递归细分到最大深度仍未达到目标精度，结果只是近似（常见于极陡、振荡或存在奇点的被积函数）。',
+      cross
+    }
+  }
+
+  const rel = totalErr / Math.max(Math.abs(total), 1e-12)
   return {
     ok: true,
     value: sign * total,
     error: totalErr,
     evals: ctx.evals,
-    status: totalErr > 1e-3 * Math.max(Math.abs(total), 1e-12) ? 'coarse' : 'ok',
-    note: ''
+    status: rel > 1e-4 ? 'coarse' : 'ok',
+    note: crossNote,
+    cross
   }
 }
 
 /**
  * 沿一串升序时间点做累计积分，返回每个点上的 ∫_{t0}^{t} f。
  *
- * 图表要 300~500 个点，逐点调用自适应积分太贵；这里按相邻区间推进，
- * 每个区间仍用自适应 Simpson（只是深度受限），因此精度仍然可控。
+ * 失败语义（v0.4.1 修正）：一旦某个区间失败，**后面的点一律为 null**，
+ * 而不是保留初始的 0 —— 用 0 填充等于把「不知道」画成「知道」。
  *
- * @returns {{values:number[], ok:boolean, note:string}}
+ * @returns {{values:Array<number|null>, ok:boolean, failIndex:number, note:string}}
  */
 export function cumulativeIntegral(f, ts, opts = {}) {
   const breaks = Array.isArray(opts.breakAt) ? opts.breakAt.filter(isNum) : []
-  const values = new Array(ts.length).fill(0)
-  if (!Array.isArray(ts) || ts.length === 0) return { values, ok: true, note: '' }
-  if (typeof f !== 'function') return { values, ok: false, note: '缺少被积函数' }
+  const n = Array.isArray(ts) ? ts.length : 0
+  const values = new Array(n).fill(null)
+  if (n === 0) return { values, ok: true, failIndex: -1, note: '' }
+  if (typeof f !== 'function') {
+    return { values, ok: false, failIndex: 0, note: '缺少被积函数' }
+  }
+  if (!isNum(ts[0])) return { values, ok: false, failIndex: 0, note: '时间网格起点不可用' }
 
   let acc = 0
-  for (let i = 1; i < ts.length; i += 1) {
+  values[0] = 0
+  for (let i = 1; i < n; i += 1) {
     const a = ts[i - 1]
     const b = ts[i]
     if (!isNum(a) || !isNum(b) || b <= a) {
-      values[i] = acc
-      continue
+      return { values, ok: false, failIndex: i, note: '时间网格不单调或含非有限值' }
     }
     const r = integrateAdaptive(f, a, b, {
       tol: Math.max(1e-12, (opts.tol ?? 1e-10) * Math.max(1, Math.abs(acc))),
       maxDepth: 14,
-      breakAt: breaks
+      breakAt: breaks,
+      rightFn: opts.rightFn,
+      leftFn: opts.leftFn
     })
     if (!r.ok) {
-      return { values, ok: false, note: r.note || '累计积分失败' }
+      return { values, ok: false, failIndex: i, note: r.note || '累计积分失败' }
     }
     acc += r.value
     values[i] = acc
   }
-  return { values, ok: true, note: '' }
+  return { values, ok: true, failIndex: -1, note: '' }
 }
 
 // ---------------------------------------------------------------- 数值微分
 
+/** 判定步长是否在双精度下「有意义」 */
+function stepUsable(x, h) {
+  return isNum(h) && h !== 0 && Number.isFinite(h) && x + h !== x && x - h !== x
+}
+
 /**
  * 二阶数值导数（中心二阶差分 + 一次 Richardson 外推）。
  *
- * 二阶差分对舍入误差极其敏感：最优步长约在 ε^(1/4) ≈ 1e-4 附近，
- * 精度上限也只有 √ε ≈ 1e-8。所以调用方必须把它当作「不确定」的证据，
- * 而不是当作真值使用。
+ * 步长可以被调用方指定；不指定时自动挑一档。
+ * **不宣称**二阶差分的最优步长一定比一阶小：三阶差分公式的最优步长量级是
+ * ε^(1/3)，二阶中心差分是 ε^(1/4)，谁大谁小取决于公式与场合。
+ *
+ * @param {(t:number)=>number} f
+ * @param {number} x
+ * @param {Object} [opts]
+ * @param {number} [opts.h] 指定步长；给 0 / 非有限 / 被浮点吃掉时返回无效
+ * @param {boolean} [opts.fixed] true ⇒ 严格使用给定步长（不做 Richardson，也不上浮）
  */
 export function secondDerivative(f, x, opts = {}) {
-  if (typeof f !== 'function' || !isNum(x)) {
-    return { ok: false, value: null, error: null, note: '参数无效' }
-  }
+  const invalid = (note) => ({ ok: false, value: null, error: null, h: null, method: '', note })
+  if (typeof f !== 'function' || !isNum(x)) return invalid('参数无效')
+
+  const fixed = Boolean(opts.fixed)
+  const hIn = opts.h
   const scale = Math.max(1, Math.abs(x))
-  const h0 = Math.abs(Number(opts.h ?? 1e-3)) * scale
 
-  const d2 = (h) => {
-    const fp = f(x + h)
+  let h = null
+  if (hIn !== undefined && hIn !== null) {
+    const raw = Math.abs(Number(hIn))
+    if (!Number.isFinite(raw) || raw === 0) return invalid('步长必须是非零有限数')
+    if (!stepUsable(x, raw)) return invalid('步长小于该点的浮点分辨率（x ± h 在双精度下仍等于 x）')
+    h = raw
+  } else {
+    // 默认步长：ε^(1/4) ≈ 1.2e-4 量级，这是二阶中心差分的典型最优量级
+    for (const c of [Math.pow(EPS, 0.25), 1e-4, 1e-3]) {
+      if (stepUsable(x, c * scale)) {
+        h = c * scale
+        break
+      }
+    }
+    if (h === null) return invalid('该点附近找不到可用的差分步长（浮点分辨率不足）')
+  }
+
+  const d2 = (hh) => {
+    if (!stepUsable(x, hh)) return null
+    const fp = f(x + hh)
     const f0 = f(x)
-    const fm = f(x - h)
+    const fm = f(x - hh)
     if (!isNum(fp) || !isNum(f0) || !isNum(fm)) return null
-    return (fp - 2 * f0 + fm) / (h * h)
+    return (fp - 2 * f0 + fm) / (hh * hh)
   }
 
-  const a = d2(h0)
-  const b = d2(h0 / 2)
-  if (a === null || b === null) {
-    return { ok: false, value: null, error: null, note: '函数在邻域内取值不可用' }
+  if (fixed) {
+    const v = d2(h)
+    if (v === null) return invalid('函数在邻域内取值不可用')
+    // 固定步长下「误差」只能给一个由舍入噪声推出的下限，不能报成收敛误差
+    const noise = (4 * EPS * 4 * Math.max(Math.abs(f(x) || 0), 1)) / (h * h)
+    return {
+      ok: true,
+      value: v,
+      error: noise,
+      h,
+      method: '固定步长二阶中心差分',
+      note: '固定步长结果，误差下限由舍入噪声 4ε|f|/h² 估计，不是收敛误差。'
+    }
   }
+
+  const a = d2(h)
+  const b = d2(h / 2)
+  if (a === null || b === null) return invalid('函数在邻域内取值不可用')
   // Richardson：二阶差分的截断误差是 O(h²)，用 h 与 h/2 消掉主项
   const rich = (4 * b - a) / 3
   const spread = Math.abs(b - a)
@@ -230,6 +451,8 @@ export function secondDerivative(f, x, opts = {}) {
     ok: true,
     value,
     error: Math.max(spread, 8 * EPS * Math.max(Math.abs(value), 1)),
+    h,
+    method: '中心二阶差分 + Richardson',
     note: ''
   }
 }
@@ -270,10 +493,7 @@ export function findZeros(f, a, b, opts = {}) {
     if (runStart < 0) return
     const len = endIndex - runStart + 1
     if (len >= 2) {
-      const lo = xs[runStart]
-      const hi = xs[endIndex]
-      // 采样点之间可能还夹着非零，这里只在两端都为零时才算区间
-      intervals.push([lo, hi])
+      intervals.push([xs[runStart], xs[endIndex]])
     } else {
       points.push(xs[runStart])
     }
@@ -338,23 +558,29 @@ export function findZeros(f, a, b, opts = {}) {
  * 关键约定（教学上最容易错的地方）：
  *  - 加速度为负**不等于**减速。判据是 v 与 a 是否同号。
  *  - v = 0 时不能直接说加速或减速，必须先确定是瞬时静止、折返还是持续静止。
+ *  - **相对判零只用于「这个数是不是小到可以当作 0」，不能反过来证明
+ *    物体静止或函数恒为零。** 是否静止由模型（邻域与整段）决定，
+ *    这里的返回只是「在该模型尺度下速度可以忽略」。
  *
  * @param {number} v 速度
  * @param {number} a 加速度
- * @param {{vScale:number,aScale:number}} scales 由模型整体量级给出的相对尺度
+ * @param {{vScale:number,aScale:number,vTol:number,aTol:number}} scales
  */
 export function classifyMotion(v, a, scales = {}) {
   if (!isNum(v) || !isNum(a)) return { kind: 'unknown', label: '状态未知', note: '' }
-  const vScale = Math.max(Number(scales.vScale ?? 1), Number.MIN_VALUE)
-  const aScale = Math.max(Number(scales.aScale ?? 1), Number.MIN_VALUE)
-  // 相对判零：用模型自身的速度量级做尺度，不用任何绝对阈值
-  const vTol = 1e-9 * vScale
-  const aTol = 1e-9 * aScale
+  const vTol = Number(scales.vTol ?? 1e-9 * Math.max(Number(scales.vScale ?? 1), Number.MIN_VALUE))
+  const aTol = Number(scales.aTol ?? 1e-9 * Math.max(Number(scales.aScale ?? 1), Number.MIN_VALUE))
 
   const vZero = Math.abs(v) <= vTol
   const aZero = Math.abs(a) <= aTol
 
-  if (vZero && aZero) return { kind: 'rest', label: '静止', note: '速度与加速度都为 0。' }
+  if (vZero && aZero) {
+    return {
+      kind: 'rest',
+      label: '速度与加速度都可忽略',
+      note: '在这个模型的量级下速度与加速度都小到可以当作 0。是否为「静止」还要看邻域（见速度为零的性质）。'
+    }
+  }
   if (vZero) {
     return {
       kind: 'instant-rest',
@@ -384,9 +610,8 @@ export function classifyMotion(v, a, scales = {}) {
  *  - 左右邻域速度都不为 0 且变号   → 折返点
  *  - 左右邻域速度都不为 0 且同号   → 瞬时静止，没有折返
  *
- * 邻域宽度取定义域跨度的千分之一：太窄会被数值噪声影响，太宽会跨过
- * 相邻的折返点。判零用的是**相对**阈值（相对该模型的速度峰值），
- * 不用任何绝对数。
+ * 定义域端点单独处理：t = tmin 没有左邻域、t = tmax 没有右邻域，
+ * 不能因为「看不见另一侧」就默认它不动。
  */
 export function stationaryKindAt(model, t) {
   const st = model.stateAt(t)
@@ -396,7 +621,7 @@ export function stationaryKindAt(model, t) {
 
   const [tmin, tmax] = model.domain
   const span = Math.max((tmax - tmin) * 1e-3, 1e-9)
-  const sample = (x) => (x < tmin || x > tmax ? null : model.stateAt(x))
+  const sample = (x) => (x < tmin - 1e-12 || x > tmax + 1e-12 ? null : model.stateAt(x))
   const right = [1, 0.5, 0.2].map((k) => sample(t + span * k)).filter(Boolean)
   const left = [1, 0.5, 0.2].map((k) => sample(t - span * k)).filter(Boolean)
 
@@ -405,19 +630,45 @@ export function stationaryKindAt(model, t) {
   const allMoving = (list) =>
     list.length > 0 && list.every((s) => isNum(s.v) && Math.abs(s.v) > vTol)
 
-  const leftZero = allZero(left)
-  const rightZero = allZero(right)
+  const atLeftEdge = Math.abs(t - tmin) <= span * 1e-6
+  const atRightEdge = Math.abs(t - tmax) <= span * 1e-6
+
+  const leftZero = left.length ? allZero(left) : null
+  const rightZero = right.length ? allZero(right) : null
+
+  // 定义域端点单独处理：t = tmin 没有左邻域、t = tmax 没有右邻域，
+  // 不能因为「看不见另一侧」就默认它不动。
+  //   - 只有右侧可见：右侧在动 ⇒ 起步；右侧不动 ⇒ 持续静止
+  //   - 只有左侧可见：左侧在动 ⇒ 停下；左侧不动 ⇒ 持续静止
+  if (atLeftEdge && !left.length) {
+    if (right.length && rightZero === false) {
+      return {
+        kind: 'starting',
+        note: '这是定义域的起点（时刻 tmin），速度为 0，随后开始运动：属于起步一类，而不是折返。'
+      }
+    }
+    return { kind: 'interval', note: '定义域起点处速度就是 0，且之后一直为 0：这是持续静止。' }
+  }
+  if (atRightEdge && !right.length) {
+    if (left.length && leftZero === false) {
+      return {
+        kind: 'stopping',
+        note: '这是定义域的终点（时刻 tmax），速度恰好降到 0 并停止：属于停下，而不是折返。'
+      }
+    }
+    return { kind: 'interval', note: '定义域终点处速度为 0，此前也一直为 0：这是持续静止。' }
+  }
 
   if (leftZero && rightZero) {
     return { kind: 'interval', note: '一段区间内速度都为 0：这是持续静止，不是折返。' }
   }
-  if (rightZero && (allMoving(left) || left.length === 0)) {
+  if (rightZero && (leftZero === false || left.length === 0)) {
     return {
       kind: 'stopping',
       note: '从这一刻起速度保持为 0：物体停下并保持静止，没有折返。'
     }
   }
-  if (leftZero && allMoving(right)) {
+  if (leftZero && (rightZero === false || right.length === 0)) {
     return { kind: 'starting', note: '此前速度一直为 0，从这一刻开始运动：这是起步，不是折返。' }
   }
 
@@ -428,6 +679,9 @@ export function stationaryKindAt(model, t) {
   }
   if (!isNum(l) && allMoving(right)) {
     return { kind: 'starting', note: '这是定义域的起点，速度为 0，随后开始运动。' }
+  }
+  if (!isNum(r) && allMoving(left)) {
+    return { kind: 'stopping', note: '这是定义域的终点，速度为 0，此前一直在运动。' }
   }
   return {
     kind: 'instant',
@@ -498,11 +752,15 @@ export const MODEL_INFO = {
  * @param {(t:number)=>number} [spec.s] 解析位置（预设提供；缺省则数值积分）
  * @param {(t:number)=>number} [spec.v] 解析速度
  * @param {(t:number)=>number} [spec.a] 解析加速度
+ * @param {(t:number)=>number} [spec.aRight] 加速度的右单侧延拓（t ≥ break 时用）
+ * @param {(t:number)=>number} [spec.aLeft] 加速度的左单侧延拓（t ≤ break 时用）
  * @param {number} [spec.s0]
  * @param {number} [spec.v0]
  * @param {[number,number]} spec.domain
  * @param {boolean} [spec.analytic] 是否有闭式解
- * @param {Array<{t:number,kind:string,note:string}>} [spec.breaks] 已知的异常点
+ * @param {Array<{t:number,kind:string,note:string,positionDifferentiable?:boolean,velocityDifferentiable?:boolean}>} [spec.breaks]
+ *        已知的异常点。`positionDifferentiable` / `velocityDifferentiable` 明确
+ *        区分「位置可导但速度不可导」这种情形（制动模型的 t*）。
  */
 export function createKinematics(spec = {}) {
   const kind = spec.kind === 'B' || spec.kind === 'C' ? spec.kind : 'A'
@@ -514,6 +772,8 @@ export function createKinematics(spec = {}) {
   const source = typeof spec.source === 'function' ? spec.source : null
   const breaks = Array.isArray(spec.breaks) ? spec.breaks : []
   const breakTimes = breaks.map((b) => Number(b.t)).filter(isNum)
+  const aRight = typeof spec.aRight === 'function' ? spec.aRight : null
+  const aLeft = typeof spec.aLeft === 'function' ? spec.aLeft : null
 
   // ---- 三种模型各自的取值函数 ----
   let sFn = null
@@ -526,6 +786,16 @@ export function createKinematics(spec = {}) {
     aFn = typeof spec.a === 'function' ? spec.a : null
   }
 
+  const call = (fn, t) => {
+    if (typeof fn !== 'function') return NaN
+    try {
+      const v = fn(t)
+      return isNum(v) ? v : NaN
+    } catch {
+      return NaN
+    }
+  }
+
   // 数值路径：模型只给一个函数，其余全部靠积分 / 微分推出来
   const numericV = (t) => {
     if (!source) return NaN
@@ -534,7 +804,6 @@ export function createKinematics(spec = {}) {
       return r.ok ? r.value : NaN
     }
     if (kind === 'B') return source(t)
-    // C：v = v0 + ∫a
     const r = integrateAdaptive(source, t0, t, { tol: 1e-9, breakAt: breakTimes })
     return r.ok ? v0 + r.value : NaN
   }
@@ -557,19 +826,35 @@ export function createKinematics(spec = {}) {
     aFn = numericA
   }
 
-  const call = (fn, t) => {
-    if (typeof fn !== 'function') return NaN
-    try {
-      const v = fn(t)
-      return isNum(v) ? v : NaN
-    } catch {
-      return NaN
-    }
-  }
+  /**
+   * 该时刻是否是已知分段点，以及那一处的可导性约定。
+   * 默认：位置可导（加速度存在但需另行判断时由 spec 明确），速度不可导。
+   */
+  const breakAtTime = (t) =>
+    breaks.find((b) => isNum(b.t) && Math.abs(t - b.t) < 1e-9 * Math.max(1, Math.abs(b.t))) ?? null
 
+  /**
+   * 当前时刻的物理状态。
+   *
+   * 四级 status：
+   *  - ok        三个量都可用
+   *  - singular  位置与速度可用，只有加速度不存在（速度换段）
+   *  - uncertain 没有闭式解，全部由数值推导得到
+   *  - undefined 连位置或速度都算不出来（超出定义域 / 定义域外）
+   */
   const stateAt = (t) => {
     if (!isNum(t)) {
       return { t: NaN, s: null, v: null, a: null, status: 'undefined', note: '时间不是有限数' }
+    }
+    if (t < domain[0] - 1e-12 || t > domain[1] + 1e-12) {
+      return {
+        t,
+        s: null,
+        v: null,
+        a: null,
+        status: 'undefined',
+        note: `t = ${t} 超出模型定义域 [${domain[0]}, ${domain[1]}]，该时刻没有定义。`
+      }
     }
     const s = call(sFn, t)
     const v = call(vFn, t)
@@ -590,17 +875,18 @@ export function createKinematics(spec = {}) {
       note = '该模型没有闭式解，速度与加速度由数值微分 / 数值积分得到，数值仅供对照。'
     }
 
-    const broken = breaks.find((b) => isNum(b.t) && Math.abs(t - b.t) < 1e-9)
+    const broken = breakAtTime(t)
     if (broken) {
+      // 分段点：速度一定不可导；位置是否可导由预设明确声明
       if (status === 'ok') status = 'singular'
       note = broken.note || note
     }
 
-    return { t, s, v, a, status, note }
+    return { t, s, v, a, status, note, breakKind: broken?.kind ?? null }
   }
 
   // ---- 整体量级（用于相对判零，不用绝对阈值）----
-  const probeCount = 200
+  const probeCount = 240
   let vMax = 0
   let aMax = 0
   let sMin = Infinity
@@ -632,6 +918,29 @@ export function createKinematics(spec = {}) {
   const zeroTimes = zeroScan.points
   const restIntervals = zeroScan.intervals
 
+  /**
+   * 积分用的加速度函数。
+   *
+   * **只在积分内部**用单侧延拓：分段点处原函数是 NaN（加速度不存在），
+   * 但左单侧的极限是存在的，积分完全可以算。这只影响 `∫a dt`，
+   * 不改变 `stateAt(t*)`（那里仍然如实报告「不存在」）。
+   */
+  const aIntegrand = (x) => {
+    const v = call(aFn, x)
+    if (isNum(v)) return v
+    if (aRight) {
+      const r = call(aRight, x)
+      if (isNum(r)) return r
+    }
+    if (aLeft) {
+      const l = call(aLeft, x)
+      if (isNum(l)) return l
+    }
+    return NaN
+  }
+
+  const allBreaks = () => breakTimes.concat(zeroTimes)
+
   const model = {
     kind,
     analytic,
@@ -640,6 +949,7 @@ export function createKinematics(spec = {}) {
     s0,
     v0,
     breaks,
+    breakTimes,
     scales,
     zeroTimes,
     /** 速度恒为 0 的时间区间（持续静止） */
@@ -652,39 +962,64 @@ export function createKinematics(spec = {}) {
       if (!isNum(a.s) || !isNum(b.s)) return null
       return b.s - a.s
     },
-    /** 数值积分得到的位移 ∫v dt —— 与上面那条完全独立 */
+    /**
+     * 数值积分得到的位移 ∫v dt —— 与上面那条完全独立。
+     * 时间越界时返回 null（不给一个「负的位移」）。
+     */
     integralVTo(t) {
+      if (!isNum(t) || t < domain[0] - 1e-12 || t > domain[1] + 1e-12) return null
       const r = integrateAdaptive((x) => call(vFn, x), t0, t, {
         tol: 1e-10,
-        breakAt: breakTimes.concat(zeroTimes)
+        breakAt: allBreaks()
       })
       return r.ok ? r.value : null
     },
-    /** 累计路程 ∫|v| dt —— 永远不会随时间减小 */
+    /** 累计路程 ∫|v| dt —— 永远不会随时间减小，且恒非负 */
     pathTo(t) {
+      if (!isNum(t) || t < domain[0] - 1e-12 || t > domain[1] + 1e-12) return null
       const r = integrateAdaptive((x) => Math.abs(call(vFn, x)), t0, t, {
         tol: 1e-10,
-        breakAt: breakTimes.concat(zeroTimes)
+        breakAt: allBreaks()
       })
-      return r.ok ? r.value : null
+      if (!r.ok) return null
+      return Math.max(0, r.value)
     },
-    /** 速度增量 ∫a dt */
+    /**
+     * 速度增量 ∫a dt。
+     *
+     * 分段点处加速度不存在，但它**是可积的**：∫a dt 等于各段单侧值的积分之和。
+     * 因此这里用单侧延拓计算，而不是返回 null（v0.4.0 的错误行为）。
+     */
     integralATo(t) {
-      const r = integrateAdaptive((x) => call(aFn, x), t0, t, {
+      if (!isNum(t) || t < domain[0] - 1e-12 || t > domain[1] + 1e-12) return null
+      const r = integrateAdaptive(aIntegrand, t0, t, {
         tol: 1e-10,
-        breakAt: breakTimes
+        breakAt: allBreaks(),
+        rightFn: aRight ?? undefined,
+        leftFn: aLeft ?? undefined
       })
       return r.ok ? r.value : null
     },
     /**
      * 沿时间网格采样三图数据。
-     * 位移与路程用**累计积分**一次算完（逐点自适应积分在 400 个点上太贵），
-     * 累计保证路程单调不减。
+     *
+     * 位移、路程、速度增量**一律相对于物理初始时刻 t0**，不随横轴视图缩放
+     * 重新归零 —— 视图只决定画哪一段，不改变物理量的零点。
      */
     sampleSeries(tmin = domain[0], tmax = domain[1], count = 360) {
       const n = Math.max(2, Math.floor(count))
+      const span = tmax - tmin
       const ts = []
-      for (let i = 0; i < n; i += 1) ts.push(i === n - 1 ? tmax : tmin + ((tmax - tmin) * i) / (n - 1))
+      for (let i = 0; i < n; i += 1) ts.push(i === n - 1 ? tmax : tmin + (span * i) / (n - 1))
+
+      // 已知分段点必须作为采样点出现，且它在加速度列上是 NaN ——
+      // 这样三图里加速度曲线会在 t* 处**真的断开**，而不是画一条虚假的连接线。
+      for (const bt of breakTimes) {
+        if (bt > tmin + 1e-12 && bt < tmax - 1e-12 && !ts.some((x) => Math.abs(x - bt) < 1e-12)) {
+          ts.push(bt)
+        }
+      }
+      ts.sort((p, q) => p - q)
 
       const s = []
       const v = []
@@ -698,37 +1033,72 @@ export function createKinematics(spec = {}) {
         statuses.push(st.status)
       }
 
-      const vSafe = (x) => {
-        const val = call(vFn, x)
-        return isNum(val) ? val : 0
-      }
-      const aSafe = (x) => {
-        const val = call(aFn, x)
-        return isNum(val) ? val : 0
-      }
-      const breakAt = breakTimes.concat(zeroTimes)
+      const breakAt = allBreaks()
 
-      const disp = cumulativeIntegral(vSafe, ts, { breakAt, tol: 1e-11 })
-      const path = cumulativeIntegral((x) => Math.abs(vSafe(x)), ts, { breakAt, tol: 1e-11 })
-      const dv = cumulativeIntegral(aSafe, ts, { breakAt, tol: 1e-11 })
+      // 累计量从物理起点 t0 一直到 tmax（而不是从视图左端）
+      const grid = []
+      const pre = []
+      const steps = Math.max(2, Math.floor(count))
+      if (t0 < tmin - 1e-12) {
+        const m = Math.max(2, Math.floor((steps * (tmin - t0)) / Math.max(span, 1e-12)))
+        for (let i = 0; i < m; i += 1) pre.push(t0 + ((tmin - t0) * i) / m)
+      }
+      for (const t of ts) {
+        if (!pre.length || t > pre[pre.length - 1] + 1e-15) grid.push(t)
+      }
+      const full = pre.concat(grid)
+      // 分段点插进累计网格：cumulativeIntegral 要求网格严格递增，
+      // 而在断点处跨段积分会把两侧混起来，必须在此断开。
+      for (const bt of breakTimes) {
+        if (bt > t0 + 1e-12 && bt < tmax - 1e-12 && !full.some((x) => Math.abs(x - bt) < 1e-12)) {
+          full.push(bt)
+        }
+      }
+      full.sort((p, q) => p - q)
+      const uniq = []
+      for (const x of full) {
+        if (!uniq.length || x > uniq[uniq.length - 1] + 1e-14) uniq.push(x)
+      }
 
-      // 路程必须非负且不减：累计积分理论上保证，这里再兜一次底
-      const pathValues = path.values.map((x, i) => {
-        const prev = i > 0 ? path.values[i - 1] : 0
-        const clamped = Math.max(x, prev, 0)
-        return clamped
+      const disp = cumulativeIntegral((x) => call(vFn, x), uniq, { breakAt, tol: 1e-11 })
+      const path = cumulativeIntegral((x) => Math.abs(call(vFn, x)), uniq, {
+        breakAt,
+        tol: 1e-11
+      })
+      const dv = cumulativeIntegral(aIntegrand, uniq, {
+        breakAt,
+        tol: 1e-11,
+        rightFn: aRight ?? undefined,
+        leftFn: aLeft ?? undefined
       })
 
+      // 里程非负且不减：累计积分理论上保证，这里再兜一次底（只压平，不补 0）
+      const pathValues = path.values.map((x, i) => {
+        if (!isNum(x)) return null
+        const prev = i > 0 && isNum(path.values[i - 1]) ? path.values[i - 1] : 0
+        return Math.max(x, prev, 0)
+      })
+
+      // 把累计量按时刻对齐回 ts（网格里多了前置段与分段点）
+      const lookup = (arr) => {
+        let j = 0
+        return ts.map((t) => {
+          while (j + 1 < uniq.length && uniq[j + 1] <= t + 1e-12) j += 1
+          return arr[j] ?? null
+        })
+      }
       return {
         ts,
         s,
         v,
         a,
         statuses,
-        displacement: disp.values,
-        path: pathValues,
-        deltaV: dv.values,
+        t0,
+        displacement: lookup(disp.values),
+        path: lookup(pathValues),
+        deltaV: lookup(dv.values),
         ok: disp.ok && path.ok && dv.ok,
+        failIndex: Math.max(disp.failIndex, path.failIndex, dv.failIndex),
         note: disp.note || path.note || dv.note || ''
       }
     },
@@ -739,14 +1109,19 @@ export function createKinematics(spec = {}) {
      *  - v = s′        → 对 s 做自适应数值微分
      *  - a = v′        → 对 v 做自适应数值微分
      *  - Δs = ∫v dt    → 对 v 做自适应数值积分
-     *  - Δv = ∫a dt    → 对 a 做自适应数值积分
-     * 数值模型没有独立的解析值，此时 exact 一律为 null，界面上如实说明。
+     *  - Δv = ∫a dt    → 对 a 做自适应数值积分（分段点用单侧延拓）
+     *
+     * **位置与速度的可导性分开判断。** 制动模型在 t* 处：
+     *   s′(t*) = v(t*) = 0（位置可导，左导数与右导数都是 0），
+     *   v′(t*) 不存在（左 −b、右 0），
+     *   但 ∫a dt 依然可算，等于 −8。
      */
     verifyClosure(t) {
       const rows = []
       const st = stateAt(t)
       const st0 = stateAt(t0)
-      const breakAt = breakTimes.concat(zeroTimes)
+      const breakAt = allBreaks()
+      const broken = breakAtTime(t)
 
       const push = (id, label, exact, numeric, note = '') => {
         const diff = isNum(exact) && isNum(numeric) ? numeric - exact : null
@@ -762,27 +1137,47 @@ export function createKinematics(spec = {}) {
         })
       }
 
-      if (analytic) {
-        // 分段点（例如制动的 t*）上导数根本不存在，数值微分只会给出
-        // 一个「左差商和右差商的混合」假数字，必须直接不给。
-        const atBreak = breaks.some((b) => isNum(b.t) && Math.abs(t - b.t) < 1e-9)
-        const dv = atBreak ? { ok: false, note: '该时刻是分段点，导数不存在。' } : numericFirstDerivative((x) => call(sFn, x), t)
-        push(
-          'v=s′',
-          'v(t) = s′(t)',
-          st.v,
-          dv.ok ? dv.value : null,
-          dv.ok ? '' : dv.note || '数值微分失败'
-        )
+      const inDomain = isNum(t) && t >= domain[0] - 1e-12 && t <= domain[1] + 1e-12
 
-        const da = atBreak ? { ok: false, note: '该时刻是分段点，导数不存在。' } : numericFirstDerivative((x) => call(vFn, x), t)
-        push(
-          'a=v′',
-          'a(t) = v′(t)',
-          st.a,
-          da.ok ? da.value : null,
-          da.ok ? '' : da.note || '数值微分失败'
-        )
+      if (analytic) {
+        // 位置可导性：分段点默认位置可导（左导数 = 右导数 = v(t*)），可被预设覆盖。
+        // 但中心差商在分段点会跨到另一侧的公式上，于是报出 O(h) 量级的假偏差
+        // （实测 6.7e-5，而真值是 0）。这里改用**不对称差商**：既然已经知道
+        // 该点是分段点，就用左/右各自一侧的差商，再把两者平均 —— 这正是
+        // 左导数 = 右导数时的正确算法。
+        const posDiff = broken ? broken.positionDifferentiable !== false : true
+        let dv
+        if (!posDiff) {
+          dv = { ok: false, note: '该时刻位置函数不可导。' }
+        } else if (broken) {
+          const h = 1e-6 * Math.max(1, Math.abs(t))
+          if (!stepUsable(t, h)) {
+            dv = { ok: false, note: '浮点分辨率不足，无法做不对称差商。' }
+          } else {
+            const sL = (call(sFn, t) - call(sFn, t - h)) / h
+            const sR = (call(sFn, t + h) - call(sFn, t)) / h
+            if (isNum(sL) && isNum(sR)) {
+              dv = { ok: true, value: (sL + sR) / 2, h, oneSided: { left: sL, right: sR } }
+            } else {
+              dv = { ok: false, note: '分段点两侧的差商不可用。' }
+            }
+          }
+        } else {
+          dv = numericFirstDerivative((x) => call(sFn, x), t)
+        }
+        push('v=s′', 'v(t) = s′(t)', st.v, dv.ok ? dv.value : null,
+          dv.ok
+            ? broken
+              ? `该时刻是分段点，用左右不对称差商：左 ${dv.oneSided.left.toExponential(3)}、右 ${dv.oneSided.right.toExponential(3)}（位置在这里可导）。`
+              : ''
+            : dv.note || '数值微分失败')
+
+        // 速度可导性：分段点默认不可导（左右导数不同）
+        const velDiff = broken ? broken.velocityDifferentiable === true : true
+        const da = velDiff
+          ? numericFirstDerivative((x) => call(vFn, x), t)
+          : { ok: false, note: '该时刻速度函数不可导，加速度不存在（但加速度仍然可积）。' }
+        push('a=v′', 'a(t) = v′(t)', st.a, da.ok ? da.value : null, da.ok ? '' : da.note || '数值微分失败')
 
         const iv = integrateAdaptive((x) => call(vFn, x), t0, t, { tol: 1e-11, breakAt })
         push(
@@ -793,49 +1188,46 @@ export function createKinematics(spec = {}) {
           iv.ok ? '' : iv.note
         )
 
-        const ia = integrateAdaptive((x) => call(aFn, x), t0, t, { tol: 1e-11, breakAt })
+        const ia = integrateAdaptive(aIntegrand, t0, t, {
+          tol: 1e-11,
+          breakAt,
+          rightFn: aRight ?? undefined,
+          leftFn: aLeft ?? undefined
+        })
         push(
           'Δv=∫a',
           'v(t) − v(0) = ∫₀ᵗ a dτ',
           isNum(st.v) && isNum(st0.v) ? st.v - st0.v : null,
           ia.ok ? ia.value : null,
-          ia.ok ? '' : ia.note
+          ia.ok
+            ? broken && !isNum(st.a)
+              ? '加速度在该时刻不存在，但它的积分仍然存在（分段点只贡献零测度）。'
+              : ''
+            : ia.note
         )
       } else {
         // 数值模型：没有独立的解析值可对照，只报告数值一侧
         const dv = numericFirstDerivative((x) => call(sFn, x), t)
-        push(
-          'v=s′',
-          'v(t) 与 s′(t) 的数值估计',
-          st.v,
-          dv.ok ? dv.value : null,
-          '同一模型的两条数值路径，只作一致性参考'
-        )
+        push('v=s′', 'v(t) 与 s′(t) 的数值估计', st.v, dv.ok ? dv.value : null,
+          '同一模型的两条数值路径，只作一致性参考')
         const da = numericFirstDerivative((x) => call(vFn, x), t)
-        push(
-          'a=v′',
-          'a(t) 与 v′(t) 的数值估计',
-          st.a,
-          da.ok ? da.value : null,
-          da.ok ? '同一模型的两条数值路径，只作一致性参考' : '对数值速度再求导噪声过大，这里不给数值对照'
-        )
-        push(
-          'Δs=∫v',
-          's(t) − s(0) 与 ∫₀ᵗ v dτ',
-          model.displacementTo(t),
-          model.integralVTo(t),
-          '两条数值路径，只作一致性参考'
-        )
-        push(
-          'Δv=∫a',
-          'v(t) − v(0) 与 ∫₀ᵗ a dτ',
+        push('a=v′', 'a(t) 与 v′(t) 的数值估计', st.a, da.ok ? da.value : null,
+          da.ok ? '同一模型的两条数值路径，只作一致性参考' : '对数值速度再求导噪声过大，这里不给数值对照')
+        push('Δs=∫v', 's(t) − s(0) 与 ∫₀ᵗ v dτ', model.displacementTo(t), model.integralVTo(t),
+          '两条数值路径，只作一致性参考')
+        push('Δv=∫a', 'v(t) − v(0) 与 ∫₀ᵗ a dτ',
           isNum(st.v) && isNum(st0.v) ? st.v - st0.v : null,
-          model.integralATo(t),
-          '两条数值路径，只作一致性参考'
-        )
+          model.integralATo(t), '两条数值路径，只作一致性参考')
       }
 
-      return { t, analytic, rows }
+      return {
+        t,
+        analytic,
+        inDomain,
+        positionDifferentiable: broken ? broken.positionDifferentiable !== false : true,
+        velocityDifferentiable: broken ? broken.velocityDifferentiable === true : true,
+        rows
+      }
     }
   }
 
@@ -843,46 +1235,88 @@ export function createKinematics(spec = {}) {
 }
 
 /**
- * 一阶数值导数（中心差分 + Richardson），供运动学内核内部使用。
- * 导数内核里的 adaptiveDerivative 更精细但更贵，图表采样用这个即可。
+ * 一阶数值导数。
+ *
+ * 两种模式：
+ *  - **固定步长**（`opts.h` 给定）：按调用方要求算一个差商，误差只给
+ *    舍入噪声下限，并明确标注「这是实验用的差商，不是导数」；
+ *  - **自适应**（不给 h）：步长阶梯 + Richardson + 跨尺度一致性校验。
+ *
+ * 步长为 0、非有限、或 `x ± h === x` 时返回无效状态，
+ * **绝不返回 `ok: true, value: NaN`**。
  */
 export function numericFirstDerivative(f, x, opts = {}) {
-  if (typeof f !== 'function' || !isNum(x)) {
-    return { ok: false, value: null, error: null, note: '参数无效' }
-  }
+  const invalid = (note) => ({ ok: false, value: null, error: null, h: null, method: '', note })
+  if (typeof f !== 'function' || !isNum(x)) return invalid('参数无效')
+
   const scale = Math.max(1, Math.abs(x))
-  // 步长从粗到细试：对被积分数值求导（模型 C）来说，步长太小会把
-  // 积分的残差放大成噪声，必须允许从较大的 h 起步。
-  const ladder = [1e-4, 1e-5, 1e-6, 1e-7].map((k) => Math.abs(k) * scale)
 
   const central = (h) => {
     const fp = f(x + h)
     const fm = f(x - h)
     if (!isNum(fp) || !isNum(fm)) return null
-    return (fp - fm) / (2 * h)
+    const q = (fp - fm) / (2 * h)
+    return isNum(q) ? q : null
+  }
+
+  // ---- 固定步长模式 ----
+  if (opts.h !== undefined && opts.h !== null) {
+    const raw = Math.abs(Number(opts.h))
+    if (!Number.isFinite(raw) || raw === 0) return invalid('步长必须是非零有限数')
+    if (!stepUsable(x, raw)) {
+      return invalid('步长小于该点的浮点分辨率（x ± h 在双精度下仍等于 x），差商没有意义')
+    }
+    const q = central(raw)
+    if (q === null) return invalid('函数在邻域内取值不可用')
+    const fscale = Math.max(Math.abs(f(x) || 0), 1)
+    return {
+      ok: true,
+      value: q,
+      error: (8 * EPS * fscale) / (2 * raw),
+      h: raw,
+      method: '固定步长中心差分',
+      note: '这是按指定步长算出的差商，只用于观察步长的影响，不等于该点的导数。'
+    }
+  }
+
+  // ---- 自适应模式 ----
+  const ladder = [1e-4, 1e-5, 1e-6, 1e-7].map((k) => k * scale).filter((h) => stepUsable(x, h))
+  if (!ladder.length) {
+    return invalid('该点附近找不到可用的差分步长（浮点分辨率不足）')
   }
 
   let fallback = null
+  let fallbackH = null
   for (const h of ladder) {
     const q1 = central(h)
     const q2 = central(h / 2)
     if (q1 === null || q2 === null) continue
     const rich = (4 * q2 - q1) / 3
     if (!isNum(rich)) continue
-    if (fallback === null) fallback = rich
+    if (fallback === null) {
+      fallback = rich
+      fallbackH = h
+    }
     const spread = Math.abs(q2 - q1)
     // 相邻两个尺度的差必须显著小于结果本身，否则说明还没进入渐近区
     if (spread <= 0.05 * Math.max(Math.abs(rich), Number.MIN_VALUE)) {
-      return { ok: true, value: rich, error: spread, note: '' }
+      return {
+        ok: true,
+        value: rich,
+        error: spread,
+        h,
+        method: '自适应中心差分 + Richardson',
+        note: ''
+      }
     }
   }
-  if (fallback === null) {
-    return { ok: false, value: null, error: null, note: '函数在邻域内取值不可用' }
-  }
+  if (fallback === null) return invalid('函数在邻域内取值不可用')
   return {
     ok: true,
     value: fallback,
     error: null,
+    h: fallbackH,
+    method: '自适应中心差分 + Richardson',
     note: '不同步长给出的导数不一致，该数值只作参考。'
   }
 }

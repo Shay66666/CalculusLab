@@ -282,17 +282,22 @@ export function useKinematics() {
   /* ---------------------------------------------------------- 数值分析 */
 
   const numeric = reactive({
-    h1: 1e-3, // 一阶差分步长
-    h2: 1e-2, // 二阶差分步长
+    h1: 1e-3, // 一阶差分步长（固定步长实验用）
+    h2: 1e-2, // 二阶差分步长（固定步长实验用）
     open: false
   })
 
   /**
    * 数值分析面板的数据。
    *
-   * 这里只报告「在当前步长下」的数值与误差，**不宣称**误差随步长
-   * 单调变化，也不宣称一定先降后升 —— 那取决于截断误差与舍入误差
-   * 谁占主导，不同函数、不同位置结论可以完全不同。
+   * **两栏是两个不同的实验，不能混为一谈：**
+   *  - 左栏「固定步长」：严格用 h₁ / h₂ 直接算中心差商。这是让学生看
+   *    「步长一变，读数就变」的实验，它算出来的数**不是导数**；
+   *  - 右栏「自适应算法」：内核自己挑步长、做 Richardson 外推并校验一致性，
+   *    这个数才拿去和解析值比。
+   *
+   * 面板会明确标出每一列用的是什么方法、实际采用的步长是多少。
+   * **不宣称**误差随步长单调变化，也不宣称一定先降后升。
    */
   const numericRows = computed(() => {
     const m = model.value
@@ -300,42 +305,113 @@ export function useKinematics() {
     const st = m.stateAt(x)
     const sFn = (u) => m.stateAt(u).s
 
+    const tol = Math.max(1e-12, (m.scales.sMax - m.scales.sMin) * 1e-12)
     const rows = []
-    const steps = [1, 0.5, 0.2, 0.1].map((k) => numeric.h1 * k)
-    for (const h of steps) {
-      const d1 = numericFirstDerivative(sFn, x, { h })
-      const d2 = secondDerivative(sFn, x, { h: h })
-      rows.push({
-        h,
-        vNum: d1.ok ? d1.value : null,
-        vErr: d1.ok && Number.isFinite(st.v) ? Math.abs(d1.value - st.v) : null,
-        aNum: d2.ok ? d2.value : null,
-        aErr: d2.ok && Number.isFinite(st.a) ? Math.abs(d2.value - st.a) : null
-      })
-    }
-    return rows
+    const atBreak = (m.breakTimes ?? []).some((b) => Math.abs(x - b) < 1e-9 * Math.max(1, Math.abs(b)))
+
+    // ① 固定步长：h 由滑杆指定，直接算
+    const d1f = numericFirstDerivative(sFn, x, { h: numeric.h1 })
+    const d2f = secondDerivative(sFn, x, { h: numeric.h2, fixed: true })
+    rows.push({
+      key: 'fixed',
+      label: '固定步长',
+      h1: numeric.h1,
+      h2: numeric.h2,
+      vNum: d1f.ok ? d1f.value : null,
+      vErr: d1f.ok && Number.isFinite(st.v) ? Math.abs(d1f.value - st.v) : null,
+      aNum: d2f.ok ? d2f.value : null,
+      aErr: d2f.ok && Number.isFinite(st.a) ? Math.abs(d2f.value - st.a) : null,
+      vMethod: d1f.method || '',
+      aMethod: d2f.method || '',
+      vNote: d1f.ok ? '' : d1f.note,
+      aNote: d2f.ok ? '' : d2f.note
+    })
+
+    // ② 自适应：内核自选步长 + Richardson + 一致性校验
+    const d1a = numericFirstDerivative(sFn, x)
+    const d2a = secondDerivative(sFn, x)
+    rows.push({
+      key: 'adaptive',
+      label: '自适应',
+      h1: d1a.h,
+      h2: d2a.h,
+      vNum: d1a.ok ? d1a.value : null,
+      vErr: d1a.ok && Number.isFinite(st.v) ? Math.abs(d1a.value - st.v) : null,
+      aNum: d2a.ok ? d2a.value : null,
+      aErr: d2a.ok && Number.isFinite(st.a) ? Math.abs(d2a.value - st.a) : null,
+      vMethod: d1a.method || '',
+      aMethod: d2a.method || '',
+      vNote: d1a.ok ? '' : d1a.note,
+      aNote: d2a.ok ? '' : d2a.note
+    })
+
+    return { rows, atBreak, tol }
   })
 
-  /** 一阶差分的步长对精度的影响（当前步长与相邻两档） */
+  /** 数值分析的结论文字 —— 只描述观察到的现象，不下定理式断言 */
   const numericSummary = computed(() => {
-    const rows = numericRows.value
-    const first = rows[0]
-    const last = rows[rows.length - 1]
-    const shrinking = first.vErr !== null && last.vErr !== null && last.vErr < first.vErr
-    return {
-      first,
-      last,
-      shrinking,
-      note: shrinking
-        ? '在这几档步长上，一阶差分的误差确实随步长减小而下降 —— 但这只是当前这组步长的观察，不是定理。'
-        : '在这几档步长上，误差并没有随步长减小而下降 —— 说明舍入误差已经开始主导。继续减小步长只会更糟。'
+    const { rows, atBreak } = numericRows.value
+    const fixed = rows.find((r) => r.key === 'fixed')
+    const adaptive = rows.find((r) => r.key === 'adaptive')
+    const notes = []
+
+    if (atBreak) {
+      notes.push(
+        '当前时刻是分段点：数值差商在这里把左右两侧混在一起，得到的既不是左导数也不是右导数，' +
+          '**它不是该点的导数**。自适应算法对你给的函数同样无能为力 —— 这不是精度问题。'
+      )
     }
+
+    if (fixed && fixed.vNum === null) {
+      notes.push(`一阶差分：${fixed.vNote}（步长 ${formatH(numeric.h1)} 在该点不可用）。`)
+    }
+    if (fixed && fixed.aNum === null) {
+      notes.push(`二阶差分：${fixed.aNote}（步长 ${formatH(numeric.h2)} 在该点不可用）。`)
+    }
+
+    // 观察：同样的 h₁ 与 h₂，固定步长 vs 自适应，谁的偏差小 —— 只陈述事实
+    if (fixed && adaptive && Number.isFinite(fixed.vErr) && Number.isFinite(adaptive.vErr)) {
+      if (adaptive.vErr < fixed.vErr * 0.5) {
+        notes.push('在这一点上，自适应算法（自动挑步长 + 外推）比当前固定步长更接近解析值。')
+      } else if (fixed.vErr < adaptive.vErr * 0.5) {
+        notes.push(
+          '在这一点上，当前固定步长反而比自适应算法更接近解析值 —— 这说明「自动挑步长」不等于「一定更准」，' +
+            '步长的好坏与函数、位置都有关。'
+        )
+      } else {
+        notes.push('两种做法在这一点上的偏差处于同一量级。')
+      }
+    }
+
+    notes.push(
+      '这只是当前这几组步长的观察，不是定理：误差随步长的变化同时受截断误差与舍入误差影响，' +
+        '哪一边占主导取决于函数尺度与高阶导数的量级。'
+    )
+    return { rows, notes, atBreak }
+  })
+
+  function formatH(h) {
+    if (!Number.isFinite(h) || h === 0) return '—'
+    return h.toExponential(1)
+  }
+
+  /** 一阶 / 二阶差分在「当前函数与当前点」上是否可用（给面板做禁用提示） */
+  const numericAvailable = computed(() => {
+    const bad = (h) => !Number.isFinite(h) || h === 0
+    return { h1: !bad(numeric.h1), h2: !bad(numeric.h2) }
   })
 
   /* ---------------------------------------------------------- 数据记录 */
 
   const records = ref([])
 
+  /**
+   * 记录行必须自带「当时的预设与参数快照」。
+   *
+   * v0.4.0 的错误：记录只存数值，导出的 CSV 用**最新的**参数去注解所有旧记录，
+   * 于是改过参数之后，旧记录被一个它根本不属于的模型解释了。
+   * 现在每行都带 `presetId` + `params`，CSV 按行分组输出并标注各自的参数。
+   */
   function addRecord() {
     const st = state.value
     const mv = motion.value
@@ -349,7 +425,11 @@ export function useKinematics() {
         path: pathLength.value,
         displacement: displacement.value,
         motion: mv.label,
-        status: st.status
+        status: st.status,
+        // 快照：这一行属于哪个预设、哪组参数
+        presetId: presetId.value,
+        presetName: preset.value.name,
+        params: { ...params }
       }
     ]
   }
@@ -362,11 +442,16 @@ export function useKinematics() {
     records.value = records.value.filter((_, i) => i !== index)
   }
 
+  /** 当前记录里是否混着不同参数的行（界面据此提示） */
+  const recordsMixed = computed(() => {
+    const keys = new Set(records.value.map((r) => `${r.presetId}|${JSON.stringify(r.params)}`))
+    return keys.size > 1
+  })
+
   /** CSV 导出：表头注释里带上单位、模型参数与数值状态 */
   function toCsv() {
     return buildRecordsCsv({ preset: preset.value, params: { ...params }, records: records.value })
   }
-
   function downloadCsv() {
     const csv = toCsv()
     if (typeof document === 'undefined') return csv
@@ -530,8 +615,10 @@ export function useKinematics() {
     numeric,
     numericRows,
     numericSummary,
+    numericAvailable,
     // 记录
     records,
+    recordsMixed,
     addRecord,
     clearRecords,
     removeRecord,

@@ -143,6 +143,22 @@ const aLegend = computed(() => areaLegend('a'))
       @pointercancel="onPointerUp"
       @wheel="onWheel"
     >
+      <!--
+        逐面板的裁剪区域。
+        **裁剪只影响可见性，不改变任何坐标** —— 之所以不在几何层做「像素裁剪」，
+        是因为把像素值当作数学值再去映射一次，会把整条曲线推飞（v0.4.0 的真实 bug）。
+      -->
+      <defs>
+        <clipPath v-for="panel in geo.panels" :id="panel.clipId" :key="`clip-${panel.id}`">
+          <rect
+            :x="geo.padL"
+            :y="panel.top"
+            :width="Math.max(1, geo.width - geo.padL - geo.padR)"
+            :height="Math.max(1, panel.height)"
+          />
+        </clipPath>
+      </defs>
+
       <g v-for="panel in geo.panels" :key="panel.id">
         <!-- 面板底 -->
         <rect
@@ -170,49 +186,64 @@ const aLegend = computed(() => areaLegend('a'))
           class="triple__zero"
         />
 
-        <!-- 积分区域：正负不同色 -->
-        <path
-          v-for="(a, i) in panel.areas"
-          :key="`a-${panel.id}-${i}`"
-          :d="a.path"
-          class="triple__area"
-          :class="a.sign >= 0 ? 'is-positive' : 'is-negative'"
-        />
-
-        <!-- 曲线 -->
-        <polyline
-          v-for="(line, i) in panel.lines"
-          :key="`l-${panel.id}-${i}`"
-          :points="line"
-          class="triple__curve"
-          :class="`triple__curve--${panel.id}`"
-        />
-
-        <!-- 切线 -->
+        <!-- 分段点：竖直虚线，提示曲线在这里真的断开 -->
         <line
-          v-if="panel.tangent"
-          :x1="panel.tangent.x1"
-          :y1="panel.tangent.y1"
-          :x2="panel.tangent.x2"
-          :y2="panel.tangent.y2"
-          class="triple__tangent"
+          v-for="(gx, i) in panel.gaps"
+          :key="`gap-${panel.id}-${i}`"
+          :x1="gx"
+          :x2="gx"
+          :y1="panel.top"
+          :y2="panel.top + panel.height"
+          class="triple__gap"
         />
 
-        <!-- 关键点（速度为 0 的时刻） -->
+        <!-- 下面三组都裁到面板内 -->
+        <g :clip-path="`url(#${panel.clipId})`">
+          <!-- 积分区域：正负不同色 -->
+          <path
+            v-for="(a, i) in panel.areas"
+            :key="`a-${panel.id}-${i}`"
+            :d="a.path"
+            class="triple__area"
+            :class="a.sign >= 0 ? 'is-positive' : 'is-negative'"
+          />
+
+          <!-- 曲线 -->
+          <polyline
+            v-for="(line, i) in panel.lines"
+            :key="`l-${panel.id}-${i}`"
+            :points="line"
+            class="triple__curve"
+            :class="`triple__curve--${panel.id}`"
+          />
+
+          <!-- 切线 -->
+          <line
+            v-if="panel.tangent"
+            :x1="panel.tangent.x1"
+            :y1="panel.tangent.y1"
+            :x2="panel.tangent.x2"
+            :y2="panel.tangent.y2"
+            class="triple__tangent"
+          />
+        </g>
+
+        <!-- 关键点（速度为 0 的时刻）与分段点标记 -->
         <circle
           v-for="(m, i) in panel.marks"
           :key="`m-${panel.id}-${i}`"
           :cx="m.x"
           :cy="m.y"
-          r="3.2"
+          :r="m.kind === 'break' ? 3.6 : 3.2"
           class="triple__mark"
+          :class="{ 'triple__mark--break': m.kind === 'break' }"
         />
 
         <!-- 标题 -->
-        <text :x="geo.padL" :y="panel.top - 4" class="triple__title">{{ panel.title }}</text>
+        <text :x="geo.padL" :y="panel.top - 6" class="triple__title">{{ panel.title }}</text>
 
         <!-- 面板右上角读数 -->
-        <text :x="geo.width - geo.padR" :y="panel.top - 4" text-anchor="end" class="triple__value">
+        <text :x="geo.width - geo.padR" :y="panel.top - 6" text-anchor="end" class="triple__value">
           <template v-if="panel.id === 's'">{{ Number.isFinite(geo.readouts.s) ? geo.readouts.s.toFixed(3) : '—' }}</template>
           <template v-else-if="panel.id === 'v'">{{ Number.isFinite(geo.readouts.v) ? geo.readouts.v.toFixed(3) : '—' }}</template>
           <template v-else>{{ Number.isFinite(geo.readouts.a) ? geo.readouts.a.toFixed(3) : '不存在' }}</template>
@@ -359,6 +390,20 @@ const aLegend = computed(() => areaLegend('a'))
   fill: var(--paper);
   stroke: var(--curve-1);
   stroke-width: 1.6;
+}
+
+.triple__mark--break {
+  fill: var(--paper);
+  stroke: var(--curve-2);
+  stroke-width: 1.8;
+  stroke-dasharray: 2 2;
+}
+
+.triple__gap {
+  stroke: var(--curve-2);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+  opacity: 0.55;
 }
 
 .triple__title {

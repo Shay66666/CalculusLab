@@ -57,7 +57,9 @@ export const presets = [
       TEX(String.raw`v(t)=s'(t)=\frac{\mathrm{d}}{\mathrm{d}t}(vt)=v`),
       TEX(String.raw`a(t)=v'(t)=\frac{\mathrm{d}}{\mathrm{d}t}(v)=0`),
       P('反过来看积分：位移等于速度图下方面积，s(t) − s(0) = ∫₀ᵗ v dτ = v·t，正好回到原式。'),
-      NOTE('匀速运动里「位移」和「路程」数值相同 —— 因为速度从不反向，∫v 与 ∫|v| 是一回事。一旦反向，两者立刻分家。')
+      NOTE('匀速（速度不变号）时「路程」= |位移| —— 因为 ∫|v|dt = |∫v dt|；' +
+        '只有当速度始终非负时，路程才正好等于有向位移本身。一旦速度变成负的，路程是 |位移| 而位移带负号；' +
+        '一旦速度变号（折返），连 |位移| 和路程也不等了 —— 路程会把来回都算上。')
     ],
     paramNotes: [
       '速度 v 可正可负：v < 0 表示沿坐标轴负方向运动，位置线性减小。',
@@ -105,7 +107,8 @@ export const presets = [
       TEX(String.raw`a(t)=v'(t)=a\quad\text{（常数）}`),
       P('从积分一侧看：速度是匀加速的，速度图下方是梯形，面积正好是'),
       TEX(String.raw`\int_0^t (v_0+a\tau)\,\mathrm{d}\tau=v_0t+\tfrac12 at^2=s(t)-s(0)`),
-      NOTE('匀加速是唯一一个「位移、速度、加速度全部有初等闭式」的情形，所以它既是教学起点，也是最容易产生错觉的地方 —— 不要以为所有运动都长这样。')
+      NOTE('匀加速、匀速、简谐振动、三次函数运动都有初等闭式解 —— 匀加速只是其中最常被拿来当起点的那一个，不是什么唯一。' +
+        '它的特殊性在于：**加速度是常数**，于是所有的积分都能用 n 次多项式一步写出来，所以公式最干净。')
     ],
     paramNotes: [
       'v₀ 是 t = 0 时刻的速度，a 是恒定的加速度（单位 m/s²）。',
@@ -151,12 +154,29 @@ export const presets = [
       if (t > tStop) return 0
       return NaN // t = t* 处速度表达式换段，加速度不存在
     },
+    // 加速度在 t* 处不存在，但它有左、右两个单侧极限：
+    // 积分要用的是「单侧延拓」，而不是「把这一点改成 0」。
+    // 注意这两个函数**只用在积分内部**，stateAt(t*) 依然如实报告「不存在」。
+    aLeft: (t, p) => {
+      const tStop = p.v0 / p.decel
+      return t <= tStop ? -p.decel : 0
+    },
+    aRight: (t, p) => {
+      const tStop = p.v0 / p.decel
+      return t < tStop ? -p.decel : 0
+    },
     source: (t, p) => Math.max(p.v0 - p.decel * t, 0),
     breaksOf: (p) => [
       {
         t: p.v0 / p.decel,
         kind: 'corner',
-        note: '制动结束的瞬间：速度函数在这里换段，左导数是 −b，右导数是 0，加速度不存在。'
+        // 位置在这里**可导**：左导数与右导数都等于 0（速度连续且为 0）。
+        // 不可导的是速度 —— 它的左导数是 −b，右导数是 0。
+        positionDifferentiable: true,
+        velocityDifferentiable: false,
+        note:
+          '制动结束的瞬间：速度连续但换段。位置在这里可导，s′(t*) = 0；' +
+          '速度不可导（左导数 −b、右导数 0），所以加速度不存在 —— 但加速度仍然可积。'
       }
     ],
     background:
@@ -174,7 +194,16 @@ export const presets = [
       TEX(String.raw`s(t^*)=v_0t^*-\tfrac12 b(t^*)^2=\frac{v_0^2}{2b}`),
       P('加速度在 t < t* 时是 −b，在 t > t* 时是 0，而在 t = t* 处不存在：'),
       TEX(String.raw`a(t^*)\ \text{不存在：}\quad \lim_{t\to t^{*-}}a=-b,\qquad \lim_{t\to t^{*+}}a=0`),
-      NOTE('这就是为什么本实验在 t = t* 处不给加速度值，也不画一条「连续」的加速度曲线 —— 那会掩盖一个真实的不可导点。')
+      P('但要分清「不存在」和「不可积」：加速度在 t* 处没有值，它在这一点上只是**一个点**，' +
+        '积分时它贡献的测度为零，所以速度增量照样算得出来：'),
+      TEX(
+        String.raw`\int_0^{t^*} a\,\mathrm{d}t=\int_0^{t^*}(-b)\,\mathrm{d}t=-bt^*=-v_0,\qquad \int_0^{6}a\,\mathrm{d}t=-8`,
+        't = t* 处 a 不存在，但 ∫a dt 仍然存在'
+      ),
+      P('同时也要分清「位置可导」和「速度可导」：位置 s 在 t* 处左导数、右导数都是 0，' +
+        '所以 s 在这里**可导**，且 s′(t*) = 0；不可导的是速度 v。'),
+      NOTE('这就是为什么本实验在 t = t* 处不给加速度值、也不画一条「连续」的加速度曲线 —— 那会掩盖一个真实的不可导点。' +
+        '但闭环验证里 ∫a dt 那一行依然会给出 −8，因为「该点没有定义」不等于「积分不存在」。')
     ],
     paramNotes: [
       'v₀ 是刹车瞬间的速度，b 是减速度的大小（正值）。',
@@ -475,6 +504,9 @@ export function buildModel(preset, params = {}) {
     s,
     v,
     a,
+    // 单侧延拓只用于积分（该点无定义但有单侧极限）
+    aLeft: wrap(preset.aLeft),
+    aRight: wrap(preset.aRight),
     source,
     breaks: typeof preset.breaksOf === 'function' ? preset.breaksOf(p) : []
   })

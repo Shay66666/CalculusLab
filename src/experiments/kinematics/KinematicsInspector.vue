@@ -33,7 +33,9 @@ const {
   numeric,
   numericRows,
   numericSummary,
+  numericAvailable,
   records,
+  recordsMixed,
   addRecord,
   clearRecords,
   removeRecord,
@@ -216,7 +218,7 @@ function onParam(item, value) {
             :max="1e-1"
             :step="1e-6"
             :precision="6"
-            hint="对数尺度请用下方按钮"
+            hint="固定步长实验用；对数尺度请用下方按钮"
             @update:model-value="numeric.h1 = $event"
           />
           <div class="ins__row">
@@ -234,6 +236,7 @@ function onParam(item, value) {
             :max="1e-1"
             :step="1e-6"
             :precision="6"
+            hint="固定步长实验用"
             @update:model-value="numeric.h2 = $event"
           />
           <div class="ins__row">
@@ -248,16 +251,21 @@ function onParam(item, value) {
           <table class="tbl tbl--num">
             <thead>
               <tr>
-                <th>h</th>
+                <th>做法</th>
+                <th>实际步长</th>
                 <th>v（差分）</th>
-                <th>|误差|</th>
+                <th>|偏差|</th>
                 <th>a（二阶差分）</th>
-                <th>|误差|</th>
+                <th>|偏差|</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="row in numericRows" :key="`nr-${row.h}`">
-                <td class="mono">{{ row.h.toExponential(1) }}</td>
+              <tr v-for="row in numericRows.rows" :key="row.key">
+                <td class="tbl__label">{{ row.label }}</td>
+                <td class="mono">
+                  {{ row.h1 === null ? '—' : row.h1.toExponential(1) }}<br />
+                  <span class="tbl__sub">{{ row.h2 === null ? '—' : row.h2.toExponential(1) }}</span>
+                </td>
                 <td class="mono">{{ fmt(row.vNum, 6) }}</td>
                 <td class="mono">{{ row.vErr === null ? '—' : row.vErr.toExponential(2) }}</td>
                 <td class="mono">{{ fmt(row.aNum, 5) }}</td>
@@ -265,13 +273,29 @@ function onParam(item, value) {
               </tr>
             </tbody>
           </table>
+
           <p class="ins__dim ins__dim--tight">
-            二阶差分对舍入误差更敏感：截断误差按 h² 下降，舍入误差却按 ε/h² 放大，所以它的最优步长比一阶差分更小、精度上限更低（约 √ε ≈ 1e-8）。
+            <strong>两行是两个不同的实验：</strong>「固定步长」严格按你给的 h₁ / h₂ 直接算中心差商，
+            它算出来的数<b>不是导数</b>（步长一变读数就变）；「自适应」由内核自己挑步长、做 Richardson 外推
+            并校验跨尺度一致性，这一行才拿去和解析值比。
           </p>
-          <p class="ins__dim ins__dim--tight">{{ numericSummary.note }}</p>
           <p class="ins__dim ins__dim--tight">
-            这里的步长只用于数值分析，不参与任何物理量的计算。
+            二阶中心差分的舍入误差按 ε/h² 放大、截断误差按 h² 下降，因此典型最优步长量级是 ε<sup>1/4</sup>；
+            三阶公式则是 ε<sup>1/3</sup> 量级。**不能说「二阶差分的最优步长一定比一阶更小」** ——
+            系数、函数尺度与高阶导数的量级都会改变结论。
           </p>
+          <p class="ins__dim ins__dim--tight">
+            误差没有下降<b>不代表</b>舍入误差已经占主导：也可能只是还没进入渐近区（步长仍然太大），
+            或者函数在这一段上高阶导数变化剧烈。两条曲线对不上，只能说明「这组步长不适合这里」。
+          </p>
+          <p v-for="(n, i) in numericSummary.notes" :key="`ns-${i}`" class="ins__dim ins__dim--tight">
+            {{ n }}
+          </p>
+          <p v-if="!numericAvailable.h1 || !numericAvailable.h2" class="ins__warn ins__dim--tight">
+            {{ !numericAvailable.h1 ? 'h₁ 无效；' : '' }}{{ !numericAvailable.h2 ? 'h₂ 无效；' : '' }}
+            步长必须是有限非零数，且不能小到 x ± h 在双精度下仍等于 x。
+          </p>
+          <p class="ins__dim ins__dim--tight">这里的步长只用于数值分析，不参与任何物理量的计算。</p>
         </div>
       </CollapseSection>
 
@@ -294,6 +318,11 @@ function onParam(item, value) {
               清空
             </button>
           </div>
+
+          <p v-if="recordsMixed" class="ins__warn">
+            这批记录跨了不同的预设 / 参数。每行都保存了它自己的参数快照，导出的 CSV 会按组分别标注，
+            不会用当前参数去解释旧记录。
+          </p>
 
           <table v-if="records.length" class="tbl tbl--rec">
             <thead>
@@ -391,6 +420,22 @@ function onParam(item, value) {
 
 .ins__dim--tight {
   margin-top: 2px;
+}
+
+.ins__warn {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  background: #fff7e6;
+  border-left: 3px solid var(--warn);
+  font-size: 10px;
+  line-height: 1.6;
+  color: #8a5a12;
+}
+
+.tbl__sub {
+  font-size: 8.5px;
+  color: var(--ink-400);
 }
 
 .ins__badge {

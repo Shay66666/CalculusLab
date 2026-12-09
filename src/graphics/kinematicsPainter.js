@@ -52,8 +52,21 @@ function fmtTick(v) {
   return String(Number(v.toPrecision(4)))
 }
 
-/** 把点列切成若干段（NaN 断开），每段生成一条 polyline 的 points 字符串 */
-function toPolylines(xs, ys, sx, sy, clipLo, clipHi) {
+/**
+ * 把点列切成若干段（NaN 断开），每段生成一条 polyline 的 points 字符串。
+ *
+ * **裁剪的坐标系是数学坐标，不是像素坐标。**
+ * v0.4.0 曾经把 `top - 6` / `top + panelH + 6`（像素）当成函数值的上下界传进来，
+ * 于是 `sy.to()` 收到的是「像素值当数学值」的输入，再映射一次，结果位置曲线起点
+ * 被抬高、速度与加速度曲线整体飞出画板（实测 a 面板首点偏了 2 万像素）。
+ *
+ * 现在的做法：
+ *  - 数学值只按**数学结果**裁剪到 y 轴范围（`yLo / yHi`），保证路径不会画出天文数字；
+ *  - 真正的「只画在面板里」交给 SVG 的 clipPath（见 TripleChart.vue），
+ *    它按像素裁，但**不改变任何一个坐标**。
+ * 所以这里输出的每个点都严格等于 `sy.to(真实函数值)`（除非真的超出 y 轴范围）。
+ */
+function toPolylines(xs, ys, sx, sy, yLo, yHi) {
   const segs = []
   let cur = []
   for (let i = 0; i < xs.length; i += 1) {
@@ -64,12 +77,32 @@ function toPolylines(xs, ys, sx, sy, clipLo, clipHi) {
       cur = []
       continue
     }
-    // 纵向裁剪：只裁画面，不裁数据
-    const yc = Math.min(clipHi, Math.max(clipLo, y))
+    // 数学裁剪：只防止极端值把路径拉爆，范围就是该面板的 y 轴范围
+    const yc = Math.min(yHi, Math.max(yLo, y))
     cur.push(`${sx.to(x).toFixed(2)},${sy.to(yc).toFixed(2)}`)
   }
   if (cur.length) segs.push(cur)
   return segs.filter((s) => s.length >= 2).map((s) => s.join(' '))
+}
+
+/** 用线性插值在一个采样序列里取任意时刻的函数值（画面积补端点用） */
+function interpAt(ts, ys, x) {
+  const n = ts.length
+  if (!n) return NaN
+  if (x <= ts[0]) return ys[0]
+  if (x >= ts[n - 1]) return ys[n - 1]
+  for (let i = 1; i < n; i += 1) {
+    if (ts[i] >= x) {
+      const x0 = ts[i - 1]
+      const x1 = ts[i]
+      const y0 = ys[i - 1]
+      const y1 = ys[i]
+      if (!Number.isFinite(y0) || !Number.isFinite(y1)) return NaN
+      if (x1 === x0) return y0
+      return y0 + ((y1 - y0) * (x - x0)) / (x1 - x0)
+    }
+  }
+  return ys[n - 1]
 }
 
 /* ================================================================== */
@@ -163,6 +196,12 @@ const PANEL_IDS = ['s', 'v', 'a']
 /**
  * 三图几何。
  *
+ * 坐标约定（v0.4.1 起严格执行）：
+ *  - 数学值 → 像素只经过 `sx.to()` / `sy.to()` **一次**；
+ *  - 裁剪分两层：数学裁剪（限到 y 轴范围）与像素裁剪（SVG clipPath，逐面板一个）；
+ *  - `panel.clipId` 给组件用来画 `clip-path="url(#…)"`，裁剪只影响可见性，
+ *    不改变任何坐标。
+ *
  * @param {Object} opts
  * @param {Object} opts.series  model.sampleSeries 的结果
  * @param {number} opts.t      当前时间游标
@@ -170,18 +209,20 @@ const PANEL_IDS = ['s', 'v', 'a']
  * @param {Object} opts.model
  * @param {{width:number,height:number}} opts.box
  * @param {Object} opts.show   { tangent, area, cursor, labels }
- * @param {number} [opts.t0]   积分起点（默认取定义域起点）
+ * @param {number} [opts.t0]   积分起点（默认取模型定义域起点，而不是视图左端）
  */
 export function buildTripleGeometry({ series, t, view, model, box, show = {}, t0 = null }) {
   const W = box.width
   const H = box.height
   const padL = 56
   const padR = 22
-  const padTop = 16
+  const padTop = 18
   const gap = 30
-  const panelH = (H - padTop - gap * 2 - 8) / 3
+  const panelH = (H - padTop - gap * 2 - 12) / 3
 
   const sx = makeScale(view.tmin, view.tmax, padL, W - padR)
+  // 积分/累计的起点是**物理初始时刻**，不是视图左端：
+  // 视图缩放只改变画哪一段，不改变「位移从哪算起」。
   const start = Number.isFinite(t0) ? t0 : model.domain[0]
 
   const panels = PANEL_IDS.map((id, index) => {
@@ -198,63 +239,74 @@ export function buildTripleGeometry({ series, t, view, model, box, show = {}, t0
     hi += pad
     const sy = makeScale(lo, hi, top + panelH, top)
 
-    const lines = toPolylines(series.ts, data, sx, sy, top - 6, top + panelH + 6)
+    // ✅ 数学裁剪：把范围限在 y 轴上，绝不把像素值当作函数值传进来
+    const lines = toPolylines(series.ts, data, sx, sy, lo, hi)
     const zeroY = sy.to(0)
 
-    // ---- 积分区域：从起点到游标，正负分开着色 ----
+    // ---- 积分区域：从物理起点到游标，正负分开着色，过零点处补点 ----
     const areas = []
     if (show.area && (id === 'v' || id === 'a')) {
       const lo1 = Math.min(start, t)
       const hi1 = Math.max(start, t)
-      const inside = []
+      const pts = []
       for (let i = 0; i < series.ts.length; i += 1) {
         const x = series.ts[i]
         const y = data[i]
         if (!Number.isFinite(x) || !Number.isFinite(y)) continue
         if (x < lo1 - 1e-12 || x > hi1 + 1e-12) continue
-        inside.push({ x, y })
+        pts.push({ x, y })
       }
-      // 端点补齐：起点与游标本身不一定在采样点上
-      const valAt = (x) => {
-        if (id === 'v') return model.stateAt(x).v
-        return model.stateAt(x).a
-      }
-      const yStart = valAt(lo1)
-      const yEnd = valAt(hi1)
-      if (inside.length === 0) {
+      // 端点补齐：起点与游标本身不一定落在采样点上，用同一序列插值
+      const yStart = interpAt(series.ts, data, lo1)
+      const yEnd = interpAt(series.ts, data, hi1)
+      if (pts.length === 0) {
         if (Number.isFinite(yStart) && Number.isFinite(yEnd) && lo1 !== hi1) {
-          inside.push({ x: lo1, y: yStart }, { x: hi1, y: yEnd })
+          pts.push({ x: lo1, y: yStart }, { x: hi1, y: yEnd })
         }
       } else {
-        if (inside[0].x > lo1 + 1e-12 && Number.isFinite(yStart)) inside.unshift({ x: lo1, y: yStart })
-        if (inside[inside.length - 1].x < hi1 - 1e-12 && Number.isFinite(yEnd)) inside.push({ x: hi1, y: yEnd })
+        if (pts[0].x > lo1 + 1e-12 && Number.isFinite(yStart)) pts.unshift({ x: lo1, y: yStart })
+        if (pts[pts.length - 1].x < hi1 - 1e-12 && Number.isFinite(yEnd)) pts.push({ x: hi1, y: yEnd })
       }
 
-      // 按符号切段
+      // 按符号切段：变号处插入精确的（或插值得到的）零点，
+      // 否则填色区域会在零线附近留下一个缺口
+      const withZeros = []
+      for (let i = 0; i < pts.length; i += 1) {
+        const cur = pts[i]
+        const prev = withZeros[withZeros.length - 1]
+        if (prev && prev.y !== 0 && cur.y !== 0 && Math.sign(prev.y) !== Math.sign(cur.y)) {
+          // 线性插值找零点（采样足够密，误差远小于一个像素）
+          const frac = Math.abs(prev.y) / (Math.abs(prev.y) + Math.abs(cur.y))
+          withZeros.push({ x: prev.x + (cur.x - prev.x) * frac, y: 0, isZero: true })
+        }
+        withZeros.push(cur)
+      }
+
       let run = []
       let sign = 0
       const flush = () => {
-        if (run.length < 1) {
+        if (run.length < 2) {
           run = []
           return
         }
-        const pts = run.map((p) => `${sx.to(p.x).toFixed(2)},${sy.to(Math.min(hi, Math.max(lo, p.y))).toFixed(2)}`)
+        const pts2 = run.map(
+          (p) => `${sx.to(p.x).toFixed(2)},${sy.to(Math.min(hi, Math.max(lo, p.y))).toFixed(2)}`
+        )
         const xa = sx.to(run[0].x).toFixed(2)
         const xb = sx.to(run[run.length - 1].x).toFixed(2)
-        const path = `M ${xa} ${zeroY.toFixed(2)} L ${pts.join(' L ')} L ${xb} ${zeroY.toFixed(2)} Z`
+        const path = `M ${xa} ${zeroY.toFixed(2)} L ${pts2.join(' L ')} L ${xb} ${zeroY.toFixed(2)} Z`
         areas.push({ path, sign })
         run = []
       }
-      for (const p of inside) {
-        const s2 = Math.sign(p.y)
-        if (s2 !== sign && run.length) {
-          // 在过零点处切开：把交点插进去
-          flush()
-        }
-        sign = s2
+      for (const p of withZeros) {
+        const s2 = p.y === 0 ? sign || 0 : Math.sign(p.y)
+        if (run.length && p.y !== 0 && s2 !== sign) flush()
+        if (p.y !== 0) sign = s2
         run.push(p)
       }
       flush()
+      // 零面积不画（避免零宽度填充块）
+      for (let i = areas.length - 1; i >= 0; i -= 1) if (!areas[i].sign) areas.splice(i, 1)
     }
 
     // ---- 切线：位置图用斜率 v，速度图用斜率 a ----
@@ -288,7 +340,23 @@ export function buildTripleGeometry({ series, t, view, model, box, show = {}, t0
         if (!Number.isFinite(yv)) continue
         marks.push({ x: sx.to(z), y: sy.to(Math.min(hi, Math.max(lo, yv))), t: z })
       }
+      // 已知分段点单独标注（制动模型的 t*）
+      for (const b of model.breaks ?? []) {
+        if (!Number.isFinite(b.t) || b.t < view.tmin || b.t > view.tmax) continue
+        marks.push({
+          x: sx.to(b.t),
+          y: zeroY,
+          t: b.t,
+          kind: 'break',
+          label: id === 'a' ? 'a 不存在' : '分段点'
+        })
+      }
     }
+
+    // ---- 断点：曲线在这些时刻必须真的断开，不画虚假的连接线 ----
+    const gaps = (model.breakTimes ?? [])
+      .filter((bt) => Number.isFinite(bt) && bt >= view.tmin && bt <= view.tmax)
+      .map((bt) => sx.to(bt))
 
     return {
       id,
@@ -302,6 +370,8 @@ export function buildTripleGeometry({ series, t, view, model, box, show = {}, t0
       areas,
       tangent,
       marks,
+      gaps,
+      clipId: `kin-clip-${id}`,
       sy,
       data
     }
@@ -316,6 +386,7 @@ export function buildTripleGeometry({ series, t, view, model, box, show = {}, t0
     height: H,
     padL,
     padR,
+    view: { tmin: view.tmin, tmax: view.tmax },
     panels,
     xTicks,
     cursorX,
