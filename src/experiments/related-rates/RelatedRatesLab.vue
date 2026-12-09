@@ -145,6 +145,7 @@ const shortTimeLabel = computed(() => `${formatNumber(t.value, 2)} / ${formatNum
 const statusChip = computed(() => {
   const s = state.value?.status
   if (s === 'capped') return { text: '已达边界', tone: 'warn' }
+  if (s === 'kink') return { text: '边界点（无导数）', tone: 'warn' }
   if (s === 'singular') return { text: '变化率无界', tone: 'danger' }
   if (s === 'out-of-range') return { text: '超出范围', tone: 'danger' }
   return { text: '模型有效', tone: 'ok' }

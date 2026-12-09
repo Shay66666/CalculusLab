@@ -51,6 +51,9 @@ export function useRelatedRates() {
   const currentCase = computed(() => caseById(caseId.value) ?? cases[0])
   const params = reactive({ ...defaultParams(cases[0]) })
 
+  /** 上一次参数调整触发的约束修正说明（空字符串表示没有修正） */
+  const constraintNote = ref('')
+
   const model = shallowRef(createModel(cases[0].id, { ...params }))
 
   /* ---------------------------------------------------------- 时间与播放 */
@@ -168,18 +171,60 @@ export function useRelatedRates() {
     scheduleSave()
   }
 
+  /**
+   * 设定参数，并维护模型之间的硬约束。
+   *
+   * v0.4.3：原来只处理了影子的 H > h 一条，其余约束（h₀ ≤ H、V₀ < Vmax）
+   * 一旦被打破就会生成一个「参数非法、界面却还能点」的无效实验。
+   * 现在统一把相关参数一起夹回合法范围，并记录被调整了什么，
+   * 界面上会提示 —— 而不是悄悄生成一个算不出东西的实验。
+   */
   function setParam(key, value) {
     const next = Number(value)
     if (!Number.isFinite(next)) return
-    const schema = currentCase.value.paramSchema ?? []
+    const c = currentCase.value
+    const schema = c.paramSchema ?? []
     const item = schema.find((s) => s.key === key)
     params[key] = item ? clamp(next, item.min, item.max) : next
-    // 影子案例有 H > h 的硬约束，越界时自动把 h 压回去
-    if (currentCase.value.id === 'shadow' && params.h >= params.H) {
-      params.h = Math.max(item?.min ?? 0.5, params.H - 0.1)
+
+    const adjustments = []
+
+    if (c.id === 'shadow') {
+      // H > h > 0
+      if (params.h >= params.H - 0.1) {
+        const hItem = schema.find((s) => s.key === 'h')
+        const newH = Math.max(hItem?.min ?? 0.5, params.H - 0.1)
+        if (newH !== params.h) {
+          adjustments.push(`行人高度 h 调为 ${newH.toFixed(1)} m（必须小于路灯高度 H）`)
+          params.h = newH
+        }
+      }
+    } else if (c.id === 'cylinder' || c.id === 'cone') {
+      // 0 ≤ h₀ ≤ H
+      if (params.h0 > params.H) {
+        adjustments.push(`初始水位 h₀ 调到 ${params.H} cm（不能高于水箱高度 H）`)
+        params.h0 = params.H
+      }
+    } else if (c.id === 'dilution') {
+      // V₀ < Vmax
+      if (params.V0 >= params.Vmax) {
+        const vItem = schema.find((s) => s.key === 'Vmax')
+        const newVmax = Math.min(vItem?.max ?? 200, Math.max(params.V0 + 10, 20))
+        if (newVmax > params.V0) {
+          adjustments.push(`容器容量上限调到 ${newVmax} L（必须大于初始体积 V₀）`)
+          params.Vmax = newVmax
+        } else {
+          adjustments.push(`初始体积 V₀ 调到 ${newVmax - 10} L（不能超过容器容量）`)
+          params.V0 = newVmax - 10
+        }
+      }
     }
+
+    constraintNote.value = adjustments.join('；')
     rebuild()
   }
+
+
 
   function resetParams() {
     const c = currentCase.value
@@ -464,6 +509,7 @@ export function useRelatedRates() {
     params,
     setParam,
     resetParams,
+    constraintNote,
     model,
     t,
     tMin,

@@ -314,11 +314,11 @@ export const chapters = [
       },
       {
         slug: 'accumulated-quantity',
-        title: '累积量与总量',
-        status: 'planned',
+        title: '累积量与总量：定积分的物理应用',
+        status: 'ready',
         phase: 'v0.4.3',
-        summary: '流量与总量：把「变化率」积起来得到累计量，区分净变化与总流量。',
-        focus: ['净变化', '总流量', '积分建模']
+        summary: '把变化率积起来得到累积量，并区分净变化量与累计总量。',
+        focus: ['净变化', '累计总量', '积分建模']
       }
     ]
   }

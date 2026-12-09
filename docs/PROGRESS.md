@@ -1,6 +1,6 @@
 # 开发进度 · Calculus Lab
 
-> 版本 **v0.4.2** ｜ 最后更新：2026-12-09
+> 版本 **v0.4.3** ｜ 最后更新：2026-12-09
 
 ---
 
@@ -15,12 +15,13 @@
 | 第五阶段 | **一维运动学：物理情景与数学建模（s / v / a）** | ✅ v0.4.0 已完成 |
 | 第六阶段 | **最优化建模：从实际问题到最优解** | ✅ v0.4.1 已完成 |
 | 第七阶段 | **相关变化率：两个量之间的传导** | ✅ v0.4.2 已完成 |
-| 第八阶段 | 原函数与导函数联动、中值定理 | ⬜ 未开始 |
+| 第八阶段 | **累积量与总量：定积分的物理应用** | ✅ v0.4.3 已完成 |
+| 第九阶段 | 原函数与导函数联动、中值定理 | ⬜ 未开始 |
 | 第七阶段 | 定积分的几何应用 / 旋转体体积 | ⬜ 未开始 |
 | 第八阶段 | 函数与极限（其余 4 个实验） | ⬜ 未开始 |
 | 第九阶段 | 多元微积分 / 级数 / 微分方程（7 个实验） | ⬜ 未开始 |
 
-课程地图共 **9 章 30 个实验**，当前 **7 / 30 已上线**（23%）。
+课程地图共 **9 章 30 个实验**，当前 **8 / 30 已上线**（27%）。
 未上线的 21 个实验在导航中保留入口并标注「待开发」，点击后进入统一的计划页，说明该实验将覆盖的知识点 —— 没有内容就不做成可点的假控件。
 
 **版本轨迹**
@@ -34,6 +35,7 @@
 | v0.2.1 | **新增变上限积分与微积分基本定理实验**：累积积分内核 `src/core/accumulation.js`、双画板横轴联动、可拖上限、差商/中心差分独立检验、h 误差扫描、8 组预设（含 `sign(x)` 反例）；内核用例 100 → **132** |
 | v0.3.0 | **新增导数与微分实验**：导数内核 `src/core/differentiation.js`（Ridders 自适应差分、左右导数、可导性五分类、导函数断开、符号求导独立验证）、上下双画板 f / f′ 联动、微分与局部线性近似、误差随 Δx 变化图、12 组预设（含 `\|x\|`、`∛x`、`x²sin(1/x)`）；内核用例 132 → **199** |
 | v0.3.1 | **导数内核与教学内容专项修复**：删除全部绝对大小阈值，改跨尺度趋势判定；修复 `sin(1000x)` 收敛到 273、`log x`@1e-5 误判垂直切线、`tanh(1e6x)` 误判跳跃、`x+Δx===x` 返回假 0、`x²sin(1/x)` 补定义后 f′(0) 报 0.0025；误差分析不再为不可导点编造参照值；预设身份与切点分离；新增 `AGENTS.md` 与 `docs/ROADMAP.md`；内核用例 199 → **240** |
+| v0.4.3 | **相关变化率边界修复 + 新增累积量与总量实验**：修 analytic 忽略 t、圆锥空箱 dVdt 置 0、边界点导数混淆、参数约束缺失、页面布局挤压；新增 `src/core/accumulatedQuantity.js`（统一模型 + 四个量 + 五个案例）；内核用例 410 → **458** |
 | v0.4.2 | **调整长期测试策略 + 最优化小范围修复 + 新增相关变化率实验**：改为增量测试（只跑本次相关测试，集中验收后置）；修最优化六处（不可导点不展示伪导数、分类前验证定义域、候选校验可行域、数学/绘图容差分离、非有限结果返回无效、二阶判据文案）；新增 `src/core/relatedRates.js`（圆柱/圆锥注水、路灯影子、溶液稀释四个模型）+ 三图联动 + 解析与独立数值差分对照；内核用例 359 → **400** |
 | v0.4.1 | **运动学专项修复 + 新增最优化建模实验**：修三图把像素当数学值（曲线飞出画板 2 万像素）、分段点加速度积分被误报为不存在、差分步长参数被忽略、累计量随视图缩放归零、高频积分混叠成 2、记录用最新参数解释旧行；新增 `src/core/optimization.js`（可行域 / 临界点 / 极值分类 / 候选比较 / 独立数值优化）+ 三个建模案例（盒子 / 圆柱 / 矩形）+ 8 组极值预设；内核用例 295 → **359** |
 | v0.4.0 | **新增一维运动学实验**：运动学内核 `src/core/kinematics.js`（三模型 `s/v/a`、自适应 Simpson、折返点与持续静止判定、加速判据、**解析与数值互相独立**的闭环验证）+ 仿真道路与质点（SVG）+ `s(t)/v(t)/a(t)` 三图联动 + 位移与累计路程分离 + 8 组教学预设 + 数据记录与 CSV 导出；同版本修导数内核 6 处小范围问题（尖角判等尺度、导函数连续性多尺度化、`x=1e16` 误判孤立点、补定义误伤区间、`log x` 的 `exactDf` 越界外推、二阶误差表述）；内核用例 240 → **295**（导数 108 → 120，新增运动学 43） |
@@ -819,6 +821,87 @@
 
 ---
 
+## 五之五、第八阶段（v0.4.3）：相关变化率边界修复 + 累积量与总量
+
+基线 `371a7f2`（v0.4.2）。两件事：先修相关变化率的边界问题，再新建累积量实验。
+
+### 8-1 相关变化率边界修复
+
+独立审查发现 41 条测试全绿，但额外测试暴露了 5 类问题：
+
+| # | 原来的错误行为 | 现在的做法 | 测试 |
+| --- | --- | --- | --- |
+| 1 | `analytic()` 是 `() => ({ dhdt, dVdt: Q })`，**完全忽略 t**：注满后 `analytic` 仍返回 1，而 `stateAt` 返回 0 —— 解析值与状态值打架 | 按**截断延拓模型**计算：注满/抽空后返回 0；边界点单独标 `kink` 并给出左右单侧值，主值 `null`（该点没有导数） | 变化率-42/43/47 |
+| 2 | 圆锥空箱标 `singular` 时把 `dVdt` 一并写成 0 | **不同物理量分开处理**：`dhdt = ±∞`、`dVdt = Q`，另加 `dhdtStatus` / `dVdtStatus` | 变化率-45 |
+| 3 | 圆锥负流量排水到空时符号未区分 | 排水到空 ⇒ `dhdt = −∞`（不是 +∞），`dVdt` 为负流量 | 变化率-46 |
+| 4 | 影子 `t<0` 一律拒绝 | 判据改为 `x ≥ 0`（行人必须与影子同侧）：`x₀=5, t=−1` 时 `x=4` 仍有效；`x₀=0, t=−1` 才越界。行人走到灯柱 `x=0` 时影子长度 0 但模型仍有效 | 变化率-48 |
+| 5 | 参数调整只维护了影子 `H > h` 一条约束，其余会生成「参数非法、界面还能点」的无效实验 | 统一维护 `h₀ ≤ H`、`V₀ < Vmax`、`h < H`，被调整时记录说明并在界面提示 | 变化率-49 |
+
+另外修了 `t = 0` 处 `h₀ = 0` 被误判为 `kink` 的问题（起点不是「碰撞边界」）。
+
+### 8-2 相关变化率页面布局
+
+`v0.4.2-related-cone.png` 显示中央绘图区只有 282 px、右侧面板吃掉 888 px。
+根因：`.ins` 作为 flex 子项没有宽度约束，被内容撑开。
+
+修复：三个实验的 `.ins` 统一加 `flex: 0 0 var(--w-panel); width: var(--w-panel)`，
+窄屏（≤1100px）改为整行下沉。实测 1440 宽下中央从 **282 → 844 px**，面板固定 **326 px**。
+
+### 8-3 新增累积量与总量实验
+
+**统一模型**
+
+```
+A(u) = A₀ + ∫_{u₀}^{u} q(s) ds
+```
+
+四个量分开算：净变化量 `∫q`、正向累积 `∫max(q,0)`、反向累积 `|∫min(q,0)|`、
+累计总量 `∫|q|`，恒等式 `net = pos − neg`。
+
+**新增（8 个文件）**
+
+| 文件 | 规模 | 说明 |
+| --- | --- | --- |
+| `src/core/accumulatedQuantity.js` | ~640 行 | `integrate1D` / `findRateZeros` / `partitionBySign` / `accumulate` / `createAccumulationModel` |
+| `src/graphics/accumulatedQuantityPainter.js` | ~430 行 | 变化率图（带正负填色）+ 累积量图 + 四种场景示意 |
+| `src/experiments/accumulated-quantity/AccumulatedLab.vue` | ~370 行 | 舞台 |
+| `src/experiments/accumulated-quantity/SceneView.vue` | ~290 行 | 水箱 / 电路 / 电器 / 弹簧 + 跳转卡 |
+| `src/experiments/accumulated-quantity/QuantityCharts.vue` | ~400 行 | 双图联动 |
+| `src/experiments/accumulated-quantity/AccumulatedInspector.vue` | ~530 行 | 右侧面板（四个量分行显示） |
+| `src/experiments/accumulated-quantity/useAccumulatedQuantity.js` | ~480 行 | 控制器 |
+| `src/experiments/accumulated-quantity/presets.js` | ~800 行 | 五个案例 / 15 个预设 |
+| `src/experiments/accumulated-quantity/theory.js` | ~230 行 | 通用方法论七节 + 12 题 |
+| `tests/accumulatedQuantity.test.mjs` | ~560 行 | 40 条用例 |
+| `scripts/verify-accumulated-quantity.mjs` | ~370 行 | 17 组浏览器断言 |
+
+**五个案例**
+
+| 案例 | 预设数 | 关键结论 |
+| --- | --- | --- |
+| 水箱进出水 | 4 | 周期流量整周期：净 0、累计总量 16 |
+| 电流与电荷 | 4 | `I = 2sin t` 整周期：净电荷 0、双向 16 C |
+| 功率与电能 | 3 | 1000 W × 2 h = 7.2×10⁶ J = 2 kWh |
+| 变力做功 | 4 | 弹簧 `½kx² = 0.9 J`（k=20, x=0.3）；横轴是 x |
+| 运动学累积量 | — | 只做跳转，不重复实现 |
+
+### 8-4 本阶段实测数据
+
+| 项目 | 结果 |
+| --- | --- |
+| 水箱周期流量（整周期） | 净 0、进 8、出 8、总量 16 |
+| 水箱分段流量 | 净 4、进 12、出 8、总量 20 |
+| 交流电（整周期） | 净电荷 0、双向 16 C |
+| 功率 1000 W × 2 h | 7.2×10⁶ J = 2 kWh |
+| 功率分段 | 7.02×10⁶ J ≈ 1.95 kWh |
+| 弹簧 k=20, x=0.3 | 0.9 J（恢复力 −0.9 J，和为 0） |
+| 相关变化率布局 | 1440 宽：中央 844 px / 面板 326 px（原 282 / 888） |
+| 本次运行测试 | **89 / 89 通过**（累积量 40 + 相关变化率 49） |
+| 累计 / 未运行 | **458** / **369** |
+| 生产构建 | 成功 |
+| 浏览器实测 | `verify-accumulated-quantity.mjs` **17 组全部通过**，0 控制台错误 |
+
+---
+
 ## 六、待开发清单
 
 | 章节 | 实验 | 状态 |
@@ -842,7 +925,7 @@
 | 09 物理情景与数学建模 | 抛体运动与二维轨迹 | 待开发（1 个） |
 | 09 物理情景与数学建模 | 最优化建模（从实际问题到最优解） | ✅ v0.4.1 |
 | 09 物理情景与数学建模 | 相关变化率 | ✅ v0.4.2 |
-| 09 物理情景与数学建模 | 累积量与总量 | 待开发（1 个） |
+| 09 物理情景与数学建模 | 累积量与总量 | ✅ v0.4.3 |
 
 下一步建议做「最优化：从导数到极值」（`v0.4.1`）：`differentiation.js` 已经能可靠给出 f′ 曲线，
 `sampleDerivative` 的断开机制可以直接复用；这个实验的难点不在数值，而在**全局对应关系**
@@ -859,20 +942,20 @@
 **v0.4.2 起改为增量测试**，本次只跑本次新增与受影响的文件：
 
 ```
-node --test tests/optimization.test.mjs tests/relatedRates.test.mjs
-# tests 95
-# pass 95
+node --test tests/accumulatedQuantity.test.mjs tests/relatedRates.test.mjs
+# tests 89
+# pass 89
 # fail 0
 ```
 
 | 项 | 数量 |
 | --- | --- |
-| 累计测试（`tests/` 全部） | **410** |
-| 本次运行 | **95**（最优化 54 + 相关变化率 41） |
-| 通过 | **95** |
-| 未运行 | **315** |
+| 累计测试（`tests/` 全部） | **458** |
+| 本次运行 | **89**（累积量 40 + 相关变化率 49） |
+| 通过 | **89** |
+| 未运行 | **369** |
 
-未运行的 315 条属于 `core` / `integration` / `accumulation` / `differentiation` / `kinematics` 五个文件，
+未运行的 369 条属于 `core` / `integration` / `accumulation` / `differentiation` / `kinematics` / `optimization` 六个文件，
 本次未改动它们的内核，按新策略不跑。集中验收时一并跑全。
 
 v0.4.1 及之前的版本记录（全量运行）：
@@ -894,7 +977,8 @@ v0.4.1 及之前的版本记录（全量运行）：
 | `tests/differentiation.test.mjs` | 120 | v0.3.0 新增 67 条；v0.3.1 追加 41 条回归；v0.4.0 追加 12 条回归 |
 | `tests/kinematics.test.mjs` | 63 | v0.4.0 新增 43 条；v0.4.1 追加 20 条修复回归 |
 | `tests/optimization.test.mjs` | 54 | v0.4.1 新增 44 条；v0.4.2 追加 10 条修复回归 |
-| `tests/relatedRates.test.mjs` | 41 | v0.4.2 新增 41 条 |
+| `tests/relatedRates.test.mjs` | 49 | v0.4.2 新增 41 条；v0.4.3 追加 8 条边界回归 |
+| `tests/accumulatedQuantity.test.mjs` | 40 | v0.4.3 新增 40 条 |
 
 v0.1.0 为 29 条，v0.1.1 增加到 45 条（新增 16 条，其中 2 条是原有断言随 `domain` 结构变化而更新）。
 v0.2.0 增加到 82 条，v0.2.0-patch.1 增加到 100 条，v0.2.1 增加到 132 条，v0.3.0 增加到 199 条，
@@ -1493,6 +1577,37 @@ Vite 已把它提取为公共 chunk `integration-*.js`（22.23 kB），不再重
 
 ---
 
+### v0.4.3 边界修复与累积量（#147–#160）
+
+前 6 条是相关变化率边界修复，后 8 条是累积量开发中踩的坑。
+这一版的共同教训是：**「这一刻没有导数」和「这一刻变化率是 0」是两件完全不同的事。**
+
+| # | 现象 | 根因 | 修复 |
+| --- | --- | --- | --- |
+| 147 | 圆柱注满后 `analytic(t).dhdt` 仍是 1，而 `stateAt(t).dhdt` 是 0 | `analytic` 写成 `() => ({ dhdt, dVdt: Q })`，根本不看 t | 按截断延拓模型计算；边界点标 `kink` 并给左右单侧值 |
+| 148 | 边界点被当成「连续可导」 | 没区分「模型内」与「截断后」两段 | 边界点主值 `null`，`oneSided` 里放左右值；界面显示「该点无导数」 |
+| 149 | 圆锥空箱时 `dVdt` 被写为 0 | `singular` 状态把整个状态的 `dVdt` 一起清零 | `dhdt` 与 `dVdt` 分开：`dhdt = ±∞`、`dVdt = Q` |
+| 150 | 排水到空时 `dhdt` 符号未区分 | 只写了 `Infinity` | 按 Q 的符号给 `+∞` / `−∞` |
+| 151 | `h₀ = 0` 且 `t = 0` 被误判成 kink | `rawEmpty` 判据没排除「起点」 | 只在 `t > 0` 时才把「水位到 0」算作碰撞边界 |
+| 152 | 参数调整会生成「参数非法、界面还能点」的实验 | 只维护了影子的 `H > h` | 统一维护三条约束并给出界面提示 |
+| 153 | 中央绘图区只有 282 px | `.ins` 作为 flex 子项无宽度约束，被内容撑开 888 px | `flex: 0 0 var(--w-panel)`；窄屏整行下沉 |
+| 154 | 双图比例失衡：变化率图被压成 16 px 高 | 图例块在模板替换时被整体删掉，网格第一行占了剩余空间 | 补回图例并固定为 16px 行 |
+| 155 | 时间条 `step = (max−min)/2000` 导致端点取不到 | 滑块按网格吸附 | 改 `step="any"`，端点可精确到达 |
+| 156 | 采样曲线终点与 `at(终点)` 差一个 A₀ | `sample()` 输出的是「当前量」，测试拿它和「净变化量」比 | 同时返回 `nets`（当前量）与 `netDeltas`（净变化量），语义分开 |
+| 157 | 「带偏置的交流」预设说明与实际不符 | 默认 B=1 < A=2，电流其实会变号 | 改测试：直接构造 B > A 的情形验证「不变号 ⇒ 两量相等」 |
+| 158 | 累积量图的正负区域在零点处留缺口 | 只在采样点上判断符号 | 变号处线性插值插入零点再切段 |
+| 159 | 浏览器实测读不到「累计总量」 | 各案例的累计总量名字不同（累计搬运总量 / 累计双向电荷 / 累计电能总量） | 测试按语义正则匹配，不写死标签 |
+| 160 | 场景示意太小、图例与提示文字重叠 | 场景区占比过大、提示条压在图上 | 场景区降到 0.23fr、提示条改独立行、图例移到图表顶部 |
+
+**这一版最重要的三条方法论**：
+
+1. **边界点上「没有导数」不等于「导数为 0」。** 左导数 1、右导数 0 —— 该点没有导数。
+   把两个值都摆出来，比给一个「平均值」诚实。
+2. **不同的物理量，变化率状态要分开标。** 水位变化率无界 ≠ 体积没在变。
+3. **净变化量与累计总量必须分开算。** 从净积分反推累计总量，信息已经丢了。
+
+---
+
 ## 九、已知问题与后续优化
 
 1. **数值结论不是符号推导** —— 定义域、零点、极值、间断点都是当前视窗内的数值估计，
@@ -1612,6 +1727,65 @@ Vite 已把它提取为公共 chunk `integration-*.js`（22.23 kB），不再重
 41. **稀释模型「只进不出」** —— 真实工艺边进边出，那需要解一阶微分方程，不在本实验范围。
 42. **流量恒定是理想化** —— 真实水泵 Q 随水位变化，加进去会变成非线性方程。
 43. **误差只给估计** —— 数值对照没有严格误差界。
+
+累积量与总量实验（v0.4.3）的边界：
+
+44. **累计总量与净变化量永不合并** —— 界面上是两行、两条曲线。
+45. **分段点必须显式给出** —— 否则积分跨过跳跃，结果随采样密度漂移。
+46. **水箱注满/抽空后模型失效** —— 界面提示而不是继续累加。
+47. **运动学案例只跳转** —— 不重复实现，避免维护两份。
+
+---
+
+## 修改文件清单 · v0.4.3
+
+基线 `371a7f2`（v0.4.2）。两段：相关变化率边界修复、累积量实验。
+
+### 第一段：相关变化率修复（6 个文件）
+
+| 文件 | 改动 | 规模 |
+| --- | --- | --- |
+| `src/core/relatedRates.js` | `analytic(t)` 按截断延拓模型；新增 `kink` 状态与 `oneSided`；圆锥 `dhdt`/`dVdt` 分开；排水符号；`h₀=0` 起点不判 kink | 685 → 760 行 |
+| `src/experiments/related-rates/useRelatedRates.js` | `setParam` 统一维护三条参数约束；新增 `constraintNote` | +45 行 |
+| `src/experiments/related-rates/RelatedRatesInspector.vue` | 支持 `kink` 状态；约束修正提示；面板宽度约束 | +30 行 |
+| `src/experiments/related-rates/RelatedRatesLab.vue` | `kink` 状态徽标 | +2 行 |
+| `src/experiments/optimization/OptimizationInspector.vue` | 面板宽度约束（同类问题） | +8 行 |
+| `src/experiments/kinematics/KinematicsInspector.vue` | 面板宽度约束（同类问题） | +8 行 |
+| `tests/relatedRates.test.mjs` | 追加变化率-42…49（8 条边界回归） | 41 → 49 |
+
+### 第二段：累积量与总量（新增 11 个文件）
+
+| 文件 | 规模 | 说明 |
+| --- | --- | --- |
+| `src/core/accumulatedQuantity.js` | ~640 行 | 统一模型 + 四个量 |
+| `src/graphics/accumulatedQuantityPainter.js` | ~430 行 | 变化率图 / 累积量图 / 四种场景 |
+| `src/experiments/accumulated-quantity/AccumulatedLab.vue` | ~370 行 | 舞台 |
+| `src/experiments/accumulated-quantity/SceneView.vue` | ~290 行 | 四种情景示意 + 跳转卡 |
+| `src/experiments/accumulated-quantity/QuantityCharts.vue` | ~400 行 | 双图联动 |
+| `src/experiments/accumulated-quantity/AccumulatedInspector.vue` | ~530 行 | 右侧面板 |
+| `src/experiments/accumulated-quantity/useAccumulatedQuantity.js` | ~480 行 | 控制器 |
+| `src/experiments/accumulated-quantity/presets.js` | ~800 行 | 五个案例 / 15 个预设 |
+| `src/experiments/accumulated-quantity/theory.js` | ~230 行 | 七节方法论 + 12 题 |
+| `tests/accumulatedQuantity.test.mjs` | ~560 行 | 40 条用例 |
+| `scripts/verify-accumulated-quantity.mjs` | ~370 行 | 17 组浏览器断言 |
+
+**改动（3 个）**
+
+| 文件 | 改动 |
+| --- | --- |
+| `src/experiments/registry.js` | 注册 `accumulated-quantity` 异步组件 |
+| `src/data/curriculum.js` | 改为 `ready`（8 / 30 上线） |
+| `package.json` | `version` → `0.4.3`；`test` 加入 `tests/accumulatedQuantity.test.mjs` |
+
+**新增截图（6 张）**：`v0.4.3-aq-tank.png`、`-current.png`、`-power.png`、`-work.png`、`-kinematics.png`、`-mobile.png`。
+
+**未改动**：`src/core/` 下除 `relatedRates.js` 与新增文件外的全部模块、
+`src/graphics/` 下除新增文件外的全部模块、前六个实验的视图与预设、
+`src/components/**`、`src/composables/*`、`src/styles/*`、`src/router/index.js`、`vite.config.js`，
+以及 `tests/` 下的 `core` / `integration` / `accumulation` / `differentiation` /
+`kinematics` / `optimization` 六个文件。
+
+按增量策略，这些文件对应的 369 条测试本次未运行；它们的代码除三处样式外一行未改。
 
 ---
 

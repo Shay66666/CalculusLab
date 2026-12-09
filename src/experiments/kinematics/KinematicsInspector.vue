@@ -384,6 +384,13 @@ function onParam(item, value) {
   flex-direction: column;
   min-height: 0;
   height: 100%;
+  /* 右侧面板固定宽度，绝不抢中央绘图区的空间（v0.4.3 修复）。
+     没有这一条时，作为 flex 子项的 .ins 会被内容撑开，
+     实测在 1440 宽度下吃掉了 888px，中央舞台只剩 282px。 */
+  flex: 0 0 var(--w-panel);
+  width: var(--w-panel);
+  max-width: var(--w-panel);
+  min-width: 0;
   background: var(--paper);
   border-left: 1px solid var(--line);
 }
@@ -636,6 +643,10 @@ function onParam(item, value) {
 @media (max-width: 1100px) {
   .ins {
     border-left: none;
+    /* 窄屏上面板改为整行下沉，不再固定宽度 */
+    flex: 1 1 auto;
+    width: 100%;
+    max-width: 100%;
   }
 }
 </style>

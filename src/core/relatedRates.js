@@ -236,6 +236,34 @@ export function createCylinderTank(spec = {}) {
       note = Q < 0 ? '水箱已经抽空，继续以负流量「注水」没有物理意义。' : ''
     }
 
+    // 边界点（正好注满 / 正好抽空）是分段点：左右变化率不同，该点没有导数。
+    // 主值显示左侧（模型内的）变化率，并注明右导数为 0 —— 不假装它连续可导。
+    const rawHit = Math.abs(rawH - H) <= 1e-12 * Math.max(1, H)
+    const rawEmpty = Math.abs(rawH) <= 1e-12 * Math.max(1, H)
+    // 只有「真的碰到了边界」才算 kink：
+    //  - 注满：rawH 到达 H；
+    //  - 抽空：rawH 降到 0，且**不是 t = 0 的初始状态**（h₀ = 0 只是起点，不是碰撞）。
+    const hitBoundary = rawHit || (rawEmpty && t > 0)
+    if (status === 'ok' && hitBoundary && Q !== 0) {
+      return makeState({
+        t,
+        h,
+        V: water,
+        water,
+        capacity,
+        dhdt,
+        dVdt: Q,
+        area,
+        fillTime,
+        emptyTime,
+        status: 'kink',
+        oneSided: { leftDhdt: dhdt, rightDhdt: 0, leftDvdt: Q, rightDvdt: 0 },
+        note:
+          '水位正好到达边界：左侧变化率 ' + dhdt.toFixed(4) + '，右侧被截断为 0。' +
+          '两侧不等，所以这一刻没有导数。'
+      })
+    }
+
     const active = status === 'ok'
     return makeState({
       t,
@@ -263,8 +291,48 @@ export function createCylinderTank(spec = {}) {
     fillTime,
     emptyTime,
     stateAt,
-    /** 解析变化率（直接来自公式，供界面显示） */
-    analytic: () => ({ dhdt, dVdt: Q }),
+    /**
+     * 解析变化率（供界面显示与数值对照）。
+     *
+     * v0.4.3 修正：原来是 `() => ({ dhdt, dVdt: Q })`，完全忽略 t，
+     * 于是注满之后 analytic 仍返回 1，而 stateAt 返回 0 —— 解析值与状态值打架。
+     *
+     * 现在按**截断延拓模型**计算：水位达到 H（或降到 0）之后，
+     * 模型明确声明「水位钉在边界、变化率为 0」，analytic 必须遵循同一条声明。
+     *
+     * 边界点本身的说法：
+     *  - 左导数 = dh/dt（模型内的变化率）；
+     *  - 右导数 = 0（截断后的变化率）；
+     *  - 两者不等 ⇒ **该点导数不存在**（返回 oneSided 说明，主值标记 'undefined'）。
+     * 绝不把跨界的中心差商当成「实际导数」。
+     */
+    analytic: (t) => {
+      if (!isNum(t)) return { dhdt: null, dVdt: null, status: 'undefined' }
+      if (t < 0) return { dhdt: null, dVdt: null, status: 'out-of-range' }
+      const rawH = (water0 + Q * t) / area
+      const atFill = fillTime !== null && Math.abs(t - fillTime) <= 1e-12 * Math.max(1, Math.abs(fillTime))
+      const atEmpty = emptyTime !== null && Math.abs(t - emptyTime) <= 1e-12 * Math.max(1, Math.abs(emptyTime))
+      if (atFill || atEmpty) {
+        return {
+          dhdt: null,
+          dVdt: null,
+          status: 'kink',
+          oneSided: {
+            leftDhdt: dhdt,
+            rightDhdt: 0,
+            leftDvdt: Q,
+            rightDvdt: 0
+          },
+          note:
+            '这一刻水位正好碰到边界：左侧按模型内的变化率、右侧按截断后的 0，' +
+            '两者不等，所以该点没有导数。界面显示左值并注明「右导数为 0」。'
+        }
+      }
+      if (rawH > H || rawH < 0) {
+        return { dhdt: 0, dVdt: 0, status: 'capped' }
+      }
+      return { dhdt, dVdt: Q, status: 'ok' }
+    },
     /**
      * 数值对照：对状态函数 h(t) 做中心差分。
      * 注意它不知道 dhdt 这个公式 —— 独立性由此保证。
@@ -277,7 +345,7 @@ export function createCylinderTank(spec = {}) {
     limits: {
       domain: fillTime !== null && fillTime >= 0 ? [0, fillTime] : [0, Infinity],
       capAt: fillTime,
-      note: '水位达到水箱高度 H 之后，无溢流模型失效。'
+      note: '水位达到水箱高度 H 之后，无溢流模型失效；界面按「截断延拓」处理（水位钉住、变化率为 0）。'
     }
   }
 }
@@ -355,6 +423,40 @@ export function createConicalTank(spec = {}) {
     const h = heightOf(V)
     const r = (R * h) / H
 
+    // 边界点（正好注满 / 正好抽空）：分段点，左右变化率不同
+    const atFill = fillTime !== null && Math.abs(t - fillTime) <= 1e-12 * Math.max(1, Math.abs(fillTime))
+    const atEmpty = emptyTime !== null && Math.abs(t - emptyTime) <= 1e-12 * Math.max(1, Math.abs(emptyTime))
+
+    if (!capped && !drained && h <= 0) {
+      // 空箱：**水位的**变化率无界，但**体积的**变化率就是 Q。
+      //
+      // v0.4.2 的错误：把整个状态标为 singular，于是 dVdt 也被写成 0 ——
+      // 可「水位变化率无界」和「体积没在变」是两件完全不同的事。
+      // 流量的单位是体积/时间，任何时刻它都等于 Q。
+      const sign = Q > 0 ? '+∞' : Q < 0 ? '−∞' : '0'
+      return makeState({
+        t,
+        h,
+        r,
+        V,
+        capacity,
+        Q,
+        // 不同物理量分开处理
+        dhdt: Q === 0 ? 0 : Q > 0 ? Infinity : -Infinity,
+        dVdt: Q,
+        dVdtStatus: 'ok',
+        dhdtStatus: Q === 0 ? 'ok' : 'singular',
+        fillTime,
+        emptyTime,
+        status: Q === 0 ? 'ok' : 'singular',
+        note:
+          Q === 0
+            ? '流量为 0，水位保持为 0。'
+            : `空箱时容器底部是尖点：水铺在趋近于零的面积上，**水位**变化率无界（数学上为 ${sign}）。` +
+              '但**体积**变化率就是流量 Q —— 这两件事必须分开说。'
+      })
+    }
+
     let status = 'ok'
     let note = ''
     if (capped) {
@@ -365,17 +467,26 @@ export function createConicalTank(spec = {}) {
     } else if (drained) {
       status = 'capped'
       note = '水箱已经抽空。'
-    } else if (h <= 0) {
-      // 空箱：水位为 0，dh/dt 在数学上无界
-      status = Q === 0 ? 'ok' : 'singular'
-      note =
-        Q === 0
-          ? '流量为 0，水位保持为 0。'
-          : '空箱时容器底部是一个尖点：水铺在趋近于零的面积上，水位变化率在数学上无界（+∞）。' +
-            '这不是数值错误，但公式在这里没有有限值 —— 所以不显示数字，也不写 0。'
     }
 
-    const dhdt = status === 'ok' ? dhdtOf(h) : status === 'singular' ? Infinity : 0
+    // 边界点：左右变化率不同，主值显示左侧（模型内），并注明右侧为 0
+    if (status === 'ok' && (atFill || atEmpty) && Q !== 0 && h > 0) {
+      return makeState({
+        t,
+        h,
+        r,
+        V,
+        capacity,
+        Q,
+        dhdt: dhdtOf(h),
+        dVdt: Q,
+        fillTime,
+        emptyTime,
+        status: 'kink',
+        oneSided: { leftDhdt: dhdtOf(h), rightDhdt: 0, leftDvdt: Q, rightDvdt: 0 },
+        note: '水位正好到达边界：左侧按模型内的变化率、右侧被截断为 0，两侧不等 ⇒ 该点没有导数。'
+      })
+    }
 
     return makeState({
       t,
@@ -384,7 +495,7 @@ export function createConicalTank(spec = {}) {
       V,
       capacity,
       Q,
-      dhdt,
+      dhdt: status === 'ok' ? dhdtOf(h) : 0,
       dVdt: status === 'ok' ? Q : 0,
       fillTime,
       emptyTime,
@@ -404,9 +515,19 @@ export function createConicalTank(spec = {}) {
     heightOf,
     volumeOf,
     stateAt,
+    /**
+     * 解析变化率，按**截断延拓模型**给出（与 stateAt 遵循同一条声明）。
+     * 空箱时 dhdt 无界、dVdt 仍为 Q；边界点标记 kink 并给出左右值。
+     */
     analytic: (t) => {
       const st = stateAt(t)
-      return { dhdt: st.dhdt, dVdt: st.dVdt }
+      if (!st || st.status === 'undefined' || st.status === 'out-of-range') {
+        return { dhdt: null, dVdt: null, status: st?.status ?? 'undefined' }
+      }
+      if (st.status === 'kink') {
+        return { dhdt: null, dVdt: null, status: 'kink', oneSided: st.oneSided, note: st.note }
+      }
+      return { dhdt: st.dhdt, dVdt: st.dVdt, status: st.status }
     },
     /**
      * 数值对照：对 h(t) 做中心差分。

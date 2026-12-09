@@ -582,3 +582,131 @@ test('变化率-41 rateRows 把无界值标成 infinite 而不是数字', () => 
   assert.equal(dh.infinite, true)
   assert.equal(dh.value, null, '无界时 value 不应是一个数字')
 })
+
+/* ================================================================== */
+/* 十、v0.4.3 边界修复回归                                             */
+/* ================================================================== */
+
+test('变化率-42 圆柱注满后 analytic 必须与 state 一致（R=1、H=2、Q=π）', () => {
+  const m = createCylinderTank({ R: 1, H: 2, h0: 0, Q: Math.PI })
+  near(m.fillTime, 2, 1e-12, '注满时刻 t = 2')
+
+  // t < 2：dh/dt = 1
+  for (const t of [0, 1, 1.9]) {
+    near(m.stateAt(t).dhdt, 1, 1e-12)
+    near(m.analytic(t).dhdt, 1, 1e-12)
+    assert.equal(m.stateAt(t).status, 'ok')
+  }
+
+  // t = 2：边界点，左导数 1、右导数 0 ⇒ 该点无导数（kink）
+  const at = m.stateAt(2)
+  assert.equal(at.status, 'kink', '边界点必须标记 kink，而不是假装连续可导')
+  assert.ok(at.oneSided, '必须给出左右单侧值')
+  near(at.oneSided.leftDhdt, 1, 1e-12, '左导数 = 1')
+  near(at.oneSided.rightDhdt, 0, 1e-12, '右导数 = 0')
+  assert.equal(m.analytic(2).dhdt, null, '边界点的解析主值必须是 null（没有导数）')
+  assert.equal(m.analytic(2).status, 'kink')
+
+  // t > 2：截断延拓模型 ⇒ dh/dt = 0，analytic 必须跟上
+  for (const t of [2.1, 3, 10]) {
+    assert.equal(m.stateAt(t).dhdt, 0, '注满后水位不再变化')
+    assert.equal(m.analytic(t).dhdt, 0, 'analytic 必须遵循同一条截断声明')
+    assert.equal(m.analytic(t).status, 'capped')
+  }
+})
+
+test('变化率-43 圆柱抽空后同样走截断延拓，且边界点为 kink', () => {
+  const m = createCylinderTank({ R: 1, H: 5, h0: 3, Q: -Math.PI })
+  near(m.emptyTime, 3, 1e-12, '容量 π·3，流量 −π ⇒ 3 s 抽空')
+  near(m.analytic(1).dhdt, -1, 1e-12)
+  assert.equal(m.stateAt(3).status, 'kink')
+  near(m.stateAt(3).oneSided.leftDhdt, -1, 1e-12)
+  assert.equal(m.analytic(4).dhdt, 0, '抽空之后水位保持 0')
+  assert.equal(m.analytic(4).status, 'capped')
+})
+
+test('变化率-44 圆锥注满后 analytic 与 state 一致；边界点为 kink', () => {
+  const m = createConicalTank({ R: 2, H: 4, h0: 0, Q: Math.PI })
+  const after = m.stateAt(m.fillTime + 1)
+  assert.equal(after.status, 'capped')
+  assert.equal(after.dhdt, 0)
+  const an = m.analytic(m.fillTime + 1)
+  assert.equal(an.dhdt, 0, '注满后解析变化率必须为 0')
+  assert.equal(an.dVdt, 0)
+
+  const atFill = m.stateAt(m.fillTime)
+  if (atFill.status === 'kink') {
+    assert.ok(atFill.oneSided, '边界点给出左右单侧值')
+    assert.equal(atFill.oneSided.rightDhdt, 0)
+  }
+})
+
+test('变化率-45 圆锥空箱：dh/dt 无界，但 dV/dt 必须等于 Q（不是 0）', () => {
+  const m = createConicalTank({ R: 2, H: 4, h0: 0, Q: 1 })
+  const st = m.stateAt(0)
+  assert.equal(st.status, 'singular')
+  assert.equal(st.h, 0)
+  assert.equal(st.dhdt, Infinity, '水位变化率无界（+∞）')
+  // v0.4.2 的错误：dVdt 被一并写成 0
+  near(st.dVdt, 1, 1e-12, '体积变化率就是流量 Q，与水位是否奇异无关')
+  assert.equal(st.dhdtStatus, 'singular', '两个量的状态要分开标')
+  assert.equal(st.dVdtStatus, 'ok')
+  assert.equal(m.analytic(0).dVdt, 1, '解析侧同样必须给 Q')
+})
+
+test('变化率-46 圆锥负流量排水到空：水位左侧变化率为 −∞，不是 +∞', () => {
+  const m = createConicalTank({ R: 2, H: 4, h0: 2, Q: -1 })
+  assert.ok(Number.isFinite(m.emptyTime), '应能算出排空时刻')
+  const st = m.stateAt(m.emptyTime)
+  assert.equal(st.status, 'singular')
+  assert.equal(st.dhdt, -Infinity, '排水到空 ⇒ 水位变化率为 −∞')
+  assert.equal(st.dVdt, -1, '体积变化率是负流量')
+  // 若内核不支持负流量就该拒绝；这里支持，所以必须给对符号
+  assert.ok(st.dhdt < 0)
+})
+
+test('变化率-47 禁止把边界两侧的中心差商当作实际导数', () => {
+  const m = createCylinderTank({ R: 1, H: 2, h0: 0, Q: Math.PI })
+  // 边界处跨界的中心差分会给出约 0.5 的假值
+  const crossed = numericRate((t) => m.stateAt(t).h, 2, { h: 0.05 })
+  assert.equal(crossed.ok, true)
+  near(crossed.value, 0.5, 0.02, '跨界中心差分确实给出 0.5（左右平均）')
+  // 但它既不是左导数 1，也不是右导数 0 —— 所以不能当导数用
+  const an = m.analytic(2)
+  assert.equal(an.dhdt, null, '解析侧必须拒绝给出单一导数')
+  assert.ok(Math.abs(crossed.value - an.oneSided.leftDhdt) > 0.3, '跨界值不等于左导数')
+  assert.ok(Math.abs(crossed.value - an.oneSided.rightDhdt) > 0.3, '跨界值不等于右导数')
+})
+
+test('变化率-48 影子：t<0 但 x≥0 仍然有效；x<0 才越界', () => {
+  const m = createShadow({ H: 6, h: 2, x0: 5, vx: 1 })
+  // t = -1 → x = 4 ≥ 0，几何关系仍然成立
+  const before = m.stateAt(-1)
+  assert.equal(before.status, 'ok', 't<0 但 x≥0 时模型仍有效')
+  near(before.x, 4, 1e-12)
+  near(before.y, 2, 1e-12, 'y = hx/(H−h) = 2·4/4')
+
+  // x0 = 0、vx = 1 → t = -1 时 x = -1 < 0，越界
+  const bad = createShadow({ H: 6, h: 2, x0: 0, vx: 1 })
+  assert.equal(bad.stateAt(-1).status, 'out-of-range')
+
+  // 行人正好走到灯柱 x = 0：影子长度 0，但模型仍有效
+  const arrive = createShadow({ H: 6, h: 2, x0: 3, vx: -1 })
+  const at = arrive.stateAt(3)
+  assert.equal(at.status, 'ok')
+  near(at.x, 0, 1e-12)
+  near(at.y, 0, 1e-12)
+  near(at.dydt, -0.5, 1e-12, '此时影长变化率仍为 κ·dx/dt = 0.5·(−1)')
+  // 越过灯柱
+  assert.equal(arrive.stateAt(4).status, 'out-of-range')
+})
+
+test('变化率-49 参数约束：h₀ ≤ H、V₀ < Vmax、h < H 在建立模型时被拒绝', () => {
+  assert.equal(createCylinderTank({ R: 1, H: 2, h0: 3, Q: 1 }).ok, false, 'h₀ > H')
+  assert.equal(createConicalTank({ R: 2, H: 4, h0: 5, Q: 1 }).ok, false, 'h₀ > H')
+  assert.equal(createDilution({ V0: 50, M0: 20, Q: 2, Vmax: 30 }).ok, false, 'V₀ ≥ Vmax')
+  assert.equal(createShadow({ H: 6, h: 6, x0: 0, vx: 1 }).ok, false, 'h ≥ H')
+  // 边界合法值应被接受
+  assert.equal(createCylinderTank({ R: 1, H: 2, h0: 2, Q: 1 }).ok, true, 'h₀ = H 合法')
+  assert.equal(createDilution({ V0: 10, M0: 20, Q: 2, Vmax: 10 }).ok, false, 'V₀ = Vmax 不合法')
+})

@@ -22,6 +22,7 @@ const {
   params,
   setParam,
   resetParams,
+  constraintNote,
   t,
   tMax,
   limitEnd,
@@ -44,7 +45,8 @@ const recordOpen = ref(true)
 const statusText = computed(() => {
   const s = state.value?.status
   if (s === 'ok') return { tone: 'ok', label: '模型有效' }
-  if (s === 'capped') return { tone: 'warn', label: '已达边界' }
+  if (s === 'capped') return { tone: 'warn', label: '已达边界（截断延拓）' }
+  if (s === 'kink') return { tone: 'warn', label: '恰好到达边界：该点无导数' }
   if (s === 'singular') return { tone: 'danger', label: '变化率无界' }
   if (s === 'out-of-range') return { tone: 'danger', label: '超出适用范围' }
   return { tone: 'dim', label: '无定义' }
@@ -133,6 +135,7 @@ const recordHeaders = computed(() => ['t / s', currentCase.value.symbolLabel ?? 
             :hint="item.unit"
             @update:model-value="setParam(item.key, $event)"
           />
+          <p v-if="constraintNote" class="ins__warn">{{ constraintNote }}</p>
           <div class="ins__row">
             <button class="btn btn--sm btn--ghost" type="button" @click="resetParams()">
               <Icon name="restart" :size="13" />
@@ -186,6 +189,11 @@ const recordHeaders = computed(() => ['t / s', currentCase.value.symbolLabel ?? 
               <span class="rates__unit mono">{{ r.unit }}</span>
             </div>
           </div>
+          <p v-if="state?.status === 'kink' && state.oneSided" class="ins__warn">
+            这一刻正好在边界上：左侧 {{ fmt(state.oneSided.leftDhdt, 4) }}、右侧
+            {{ fmt(state.oneSided.rightDhdt, 4) }}。两侧不等，所以**该点没有导数**；
+            上面显示的是左值（模型内），不是跨界中心差商。
+          </p>
           <p class="ins__dim ins__dim--tight">
             正负号就是方向：正值表示这个量在增大，负值表示在减小。单位不一致的量不能直接比较大小。
           </p>
@@ -283,6 +291,13 @@ const recordHeaders = computed(() => ['t / s', currentCase.value.symbolLabel ?? 
   flex-direction: column;
   min-height: 0;
   height: 100%;
+  /* 右侧面板固定宽度，绝不抢中央绘图区的空间（v0.4.3 修复）。
+     没有这一条时，作为 flex 子项的 .ins 会被内容撑开，
+     实测在 1440 宽度下吃掉了 888px，中央舞台只剩 282px。 */
+  flex: 0 0 var(--w-panel);
+  width: var(--w-panel);
+  max-width: var(--w-panel);
+  min-width: 0;
   background: var(--paper);
   border-left: 1px solid var(--line);
 }
@@ -542,6 +557,10 @@ const recordHeaders = computed(() => ['t / s', currentCase.value.symbolLabel ?? 
 @media (max-width: 1100px) {
   .ins {
     border-left: none;
+    /* 窄屏上面板改为整行下沉，不再固定宽度 */
+    flex: 1 1 auto;
+    width: 100%;
+    max-width: 100%;
   }
 }
 </style>
